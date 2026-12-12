@@ -26,7 +26,7 @@ Mined task instances for coding-agent evaluation, generated from the public fix 
 
 - Fail-before/pass-after: every instance's reference tests were run against the pre-fix source (must fail) and the post-fix source (must pass), at mine time on the host.
 - Failure witness: recorded per instance; the base-direction failure is assertion-level (`--- FAIL: <expected test>`), not a build or environment error.
-- Container re-verification: rerun in progress (full suite, 16 instances). Status backfills into this datasheet.
+- Container re-verification: complete. 16 of 16 instances container-verified (2026-12-12). The suite was re-mined for this run with prospect at commit `0bcaa6b`, limited to fix commits on or before 2026-08-28; it gives the same 16 instances in 11 clusters as the original mine.
 
 ## Contamination and leakage
 
