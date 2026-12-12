@@ -76,6 +76,13 @@ func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv 
 				return "", err
 			}
 		}
+		// Test data the fix commit added ships with the tests: if it went
+		// into the solution, a correct fix from the agent would still fail.
+		for _, f := range cand.FixtureFiles {
+			if err := writeBlobFromCommit(repo, cand.FixSHA, f, filepath.Join(testOverlay, f)); err != nil {
+				return "", err
+			}
+		}
 	}
 	testSh := fmt.Sprintf(`#!/bin/bash
 set -u
@@ -100,7 +107,16 @@ cat /logs/verifier/reward.txt
 	if err != nil {
 		return "", err
 	}
+	withTests := map[string]bool{}
+	if cand.Kind == fixPair {
+		for _, f := range append(append([]string{}, cand.TestFiles...), cand.FixtureFiles...) {
+			withTests[f] = true
+		}
+	}
 	for _, f := range fixFiles {
+		if withTests[f] {
+			continue // already in tests/overlay
+		}
 		if err := writeFileFromCommit(repo, cand.FixSHA, f, filepath.Join(solOverlay, f)); err != nil {
 			continue // non-text or vanished file: skip
 		}
@@ -124,6 +140,7 @@ cd /app && go build ./... || true
 		Subject:      cand.Subject,
 		PR:           cand.PRNumber,
 		TestFiles:    cand.TestFiles,
+		FixtureFiles: cand.FixtureFiles,
 		TestNames:    cand.TestNames,
 		VerifierLint: cand.VerifierLint,
 		StagesRun:    []string{"mine"},
@@ -161,6 +178,22 @@ func writeFileFromCommit(repo, sha, path, dest string) error {
 		return err
 	}
 	return os.WriteFile(dest, []byte(out+"\n"), 0o644)
+}
+
+// writeBlobFromCommit writes the exact bytes of path at sha to dest. Unlike
+// writeFileFromCommit it doesn't trim or add a newline, so binary fixtures and
+// expected-output files that tests compare byte for byte stay unchanged.
+func writeBlobFromCommit(repo, sha, path, dest string) error {
+	cmd := exec.Command("git", "cat-file", "blob", sha+":"+path)
+	cmd.Dir = repo
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("git cat-file blob %s:%s: %w", sha, path, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(dest, out, 0o644)
 }
 
 func shellPkgPaths(pkgs []string) string {

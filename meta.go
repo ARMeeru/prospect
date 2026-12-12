@@ -24,6 +24,7 @@ type Meta struct {
 	Subject           string   `json:"subject"`
 	PR                int      `json:"pr"`
 	TestFiles         []string `json:"test_files"`
+	FixtureFiles      []string `json:"fixture_files,omitempty"`
 	TestNames         []string `json:"test_names"`
 	Cluster           string   `json:"cluster,omitempty"`
 	ContainerVerified bool     `json:"container_verified"`

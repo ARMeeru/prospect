@@ -53,6 +53,13 @@ func testTouchingCommits(repo, since string, limit int) ([]commit, error) {
 	return cs, nil
 }
 
+// existsAt reports whether path exists in the tree at sha (false for a file
+// the commit deleted).
+func existsAt(repo, sha, path string) bool {
+	_, err := git(repo, "cat-file", "-e", sha+":"+path)
+	return err == nil
+}
+
 // changedFiles returns all files changed by a commit.
 func changedFiles(repo, sha string) ([]string, error) {
 	out, err := git(repo, "show", "--name-only", "--format=", sha)

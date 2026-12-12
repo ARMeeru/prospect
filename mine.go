@@ -141,7 +141,10 @@ func mine(cfg mineConfig) error {
 			defer cleanBase()
 			defer cleanFix()
 			if cand.Kind == fixPair {
-				if err := checkoutFiles(wtBase, cand.FixSHA, cand.TestFiles); err != nil {
+				// Fixtures too, so the base fails because of the bug and
+				// not because test data is missing.
+				overlay := append(append([]string{}, cand.TestFiles...), cand.FixtureFiles...)
+				if err := checkoutFiles(wtBase, cand.FixSHA, overlay); err != nil {
 					row.Skip = "overlay: " + err.Error()
 					return
 				}

@@ -9,7 +9,6 @@
 25972aa08e002512e56ea08f735dc6e792d01bfe1b96d61da4f338c748a6cd02  fix-pr0-fix-clamp-negative-counts-to-zero/solution/overlay/count.go
 25972aa08e002512e56ea08f735dc6e792d01bfe1b96d61da4f338c748a6cd02  tdd-pr0-test-repeat-repeats-input-n-times-tdd-9b/environment/repo/count.go
 3e627f6dfd4690b7007d9fdbde92865fed2de7b5a11616ff31a8d3c52225f49a  tdd-pr0-test-repeat-repeats-input-n-times-tdd-9b/meta.json
-47ae568d4db3a0e6122a999faeb2245294ac1e695e481af43e2cc26c20581e30  fix-pr0-feat-greet-includes-the-name/solution/overlay/greet_test.go
 47ae568d4db3a0e6122a999faeb2245294ac1e695e481af43e2cc26c20581e30  fix-pr0-feat-greet-includes-the-name/tests/overlay/greet_test.go
 47ae568d4db3a0e6122a999faeb2245294ac1e695e481af43e2cc26c20581e30  fix-pr0-fix-clamp-negative-counts-to-zero/environment/repo/greet_test.go
 47ae568d4db3a0e6122a999faeb2245294ac1e695e481af43e2cc26c20581e30  tdd-pr0-test-repeat-repeats-input-n-times-tdd-9b/environment/repo/greet_test.go
@@ -37,7 +36,6 @@ c796393cc13c8ecd7a152d88412c0eac7783f9a27a9ecf9fe52ce77c3e41bda5  tdd-pr0-test-r
 cacc4dedb1c67ba90bc13e1da39fa58cab4453fa0a2852593a84abc12e4d0915  fix-pr0-feat-greet-includes-the-name/solution/overlay/greet.go
 cacc4dedb1c67ba90bc13e1da39fa58cab4453fa0a2852593a84abc12e4d0915  fix-pr0-fix-clamp-negative-counts-to-zero/environment/repo/greet.go
 cacc4dedb1c67ba90bc13e1da39fa58cab4453fa0a2852593a84abc12e4d0915  tdd-pr0-test-repeat-repeats-input-n-times-tdd-9b/environment/repo/greet.go
-d8158b809556a9a9a1ee1d8cd24d470cc9c76863b5dc7a70925569d79bbbfba5  fix-pr0-fix-clamp-negative-counts-to-zero/solution/overlay/count_test.go
 d8158b809556a9a9a1ee1d8cd24d470cc9c76863b5dc7a70925569d79bbbfba5  fix-pr0-fix-clamp-negative-counts-to-zero/tests/overlay/count_test.go
 d8158b809556a9a9a1ee1d8cd24d470cc9c76863b5dc7a70925569d79bbbfba5  tdd-pr0-test-repeat-repeats-input-n-times-tdd-9b/environment/repo/count_test.go
 fdbf39d80824205dfbb3d3813552ad598f93885381cf55fe1db5cdf5f8d81bb6  summary.md

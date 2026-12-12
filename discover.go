@@ -20,11 +20,12 @@ const (
 
 type candidate struct {
 	Kind         kind
-	BaseSHA      string   // where the agent starts; reference tests must FAIL here
-	FixSHA       string   // commit whose state must PASS
+	BaseSHA      string // where the agent starts; reference tests must FAIL here
+	FixSHA       string // commit whose state must PASS
 	Subject      string
 	PRNumber     int
 	TestFiles    []string
+	FixtureFiles []string // test data the fix commit added or changed (see isTestFixture)
 	Pkgs         []string
 	TestNames    []string
 	VerifierLint []string // test files flagged for message-text assertions
@@ -83,6 +84,20 @@ func dirOf(p string) string {
 	return "."
 }
 
+// isTestFixture reports whether path is test data rather than part of the
+// code change: a file under a directory the go tool ignores (testdata, or a
+// name starting with "_", such as _fixture). The go tool never builds these
+// directories, so a fix can't depend on them, but the graded tests can.
+func isTestFixture(path string) bool {
+	dirs := strings.Split(path, "/")
+	for _, d := range dirs[:len(dirs)-1] {
+		if d == "testdata" || strings.HasPrefix(d, "_") {
+			return true
+		}
+	}
+	return false
+}
+
 // discover classifies test-touching commits into mineable candidates.
 func discover(repo, since string, limit int) ([]candidate, error) {
 	commits, err := testTouchingCommits(repo, since, limit)
@@ -96,11 +111,15 @@ func discover(repo, since string, limit int) ([]candidate, error) {
 			continue
 		}
 		var testFiles []string
+		var fixtureFiles []string
 		var srcFiles []string
 		for _, f := range files {
-			if strings.HasSuffix(f, "_test.go") {
+			switch {
+			case strings.HasSuffix(f, "_test.go"):
 				testFiles = append(testFiles, f)
-			} else {
+			case isTestFixture(f) && existsAt(repo, c.sha, f):
+				fixtureFiles = append(fixtureFiles, f)
+			default:
 				srcFiles = append(srcFiles, f)
 			}
 		}
@@ -120,10 +139,11 @@ func discover(repo, since string, limit int) ([]candidate, error) {
 			continue
 		}
 		cd := candidate{
-			Subject:   c.subject,
-			TestFiles: testFiles,
-			Pkgs:      uniqueDirs(testFiles),
-			TestNames: names,
+			Subject:      c.subject,
+			TestFiles:    testFiles,
+			FixtureFiles: fixtureFiles,
+			Pkgs:         uniqueDirs(testFiles),
+			TestNames:    names,
 		}
 		if m := prRe.FindStringSubmatch(c.subject); m != nil {
 			cd.PRNumber = atoi(m[1])
