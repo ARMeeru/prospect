@@ -1,0 +1,41 @@
+name: Task quality report
+description: A mined task is wrong, unfair, unsolvable, or leaks its answer.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report tasks from public suites only. Don't paste `suite.json`, `meta.json` or a whole task directory: they can contain `--env` values (see #19). If the problem lets a task harm the machine that runs it, report it [privately](https://github.com/ARMeeru/prospect/security/advisories/new) instead.
+  - type: input
+    id: suite
+    attributes:
+      label: Suite
+      description: For example `labstack/echo`, plus the datasheet or commit it came from if you know it.
+    validations:
+      required: true
+  - type: input
+    id: task
+    attributes:
+      label: Task id
+      description: The task directory name, for example `fix-pr3087-fix-middleware-prevent-bodylimit-bypass-`.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What's wrong
+      options:
+        - The reference solution fails the tests
+        - A correct fix would fail the tests
+        - The instruction leaks the answer or the test
+        - The instruction doesn't describe the task
+        - The environment doesn't build or is flaky
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: What you saw and how you checked it. A short excerpt of the relevant file or test output is enough.
+    validations:
+      required: true
