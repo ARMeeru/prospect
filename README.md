@@ -21,9 +21,9 @@ Public benchmarks tell you how agents do on someone else's tasks. That's useful 
 | [labstack/echo](https://github.com/labstack/echo) | 40 | 18 | 16 |
 | [gofiber/fiber](https://github.com/gofiber/fiber) | 488 | 322 | 203 |
 | [jackc/pgx](https://github.com/jackc/pgx) | 94 | 58 | 31 |
-| **total** | | | **294** |
+| **total** | | | **292** |
 
-Two honesty notes on these numbers. First, instances that share reference tests measure the same thing, so they're clustered at analysis time; fiber's 203 instances are really about 24 independent observations. Second, every instance above passed container verification with an assertion-level failure witness: the tests provably failed on the old code *at the failing assertion*, not because a build broke.
+Two honesty notes on these numbers. First, instances that share reference tests measure the same thing, so they're clustered at analysis time; fiber's 203 instances are really about 24 independent observations. Second, every instance above passed container verification with a failure witness: a `--- FAIL` from a graded test on the old code, which rules out a build error but doesn't show why the test failed. The failure-witness caveat below covers what this misses.
 
 To show the whole loop working end to end, we ran a 4-week pre-registered comparison with claude-code on these suites: sonnet-5 vs opus-5, 3 trials per instance, versions pinned, transcripts audited for origin fetches. Cumulative pass rates were 69% vs 74%, a gap that never exceeded a single point in any week, while opus cost 1.9× more in tokens. That comparison is the kind of recorded decision this tool exists to produce.
 
@@ -57,6 +57,7 @@ Bug-fix diagnosis tasks do exist here, but only for repos where contributors lin
 - Go repos only, for now.
 - Instances sharing reference tests are clustered by `prospect dedup`; treat clusters, not raw counts, as units of evidence.
 - Service containers are parsed from the repo's GitHub Actions workflows. Tests that need services declared only in docker-compose (a mailpit instance, say) may stay unverified.
+- The failure witness accepts any failing graded test, so it can't tell the bug apart from a task that's broken some other way ([#4](https://github.com/ARMeeru/prospect/issues/4)). A review of the Echo suite on 2026-12-12 found one such task: the test fixtures went only into the reference solution, so a correct code fix still fails, and the old code failed because the fixtures were missing ([#3](https://github.com/ARMeeru/prospect/issues/3)). The other six suites haven't been re-checked yet, so the 292 may include tasks like it ([#5](https://github.com/ARMeeru/prospect/issues/5)).
 - The undiagnosed failure from our own runs (one concurrency-heavy fix passed on the host and failed in the container on both alpine and debian) is documented rather than hidden. Verification is strict; when in doubt it throws instances out.
 
 ## License
