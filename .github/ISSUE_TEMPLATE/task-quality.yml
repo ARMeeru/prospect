@@ -1,5 +1,6 @@
 name: Task quality report
 description: A mined task is wrong, unfair, unsolvable, or leaks its answer.
+labels: ["task-quality"]
 body:
   - type: markdown
     attributes:
