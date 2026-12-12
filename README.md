@@ -31,8 +31,8 @@ To show the whole loop working end to end, we ran a 4-week pre-registered compar
 
 ```bash
 go build -o prospect .
-./prospect build /path/to/repo --out ./suite   # full pipeline: mine, reverify, deleak, issues, dedup
-./prospect mine /path/to/repo --out ./mined [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...]
+./prospect build /path/to/repo --out ./suite --allow-host-exec   # full pipeline: mine, reverify, deleak, issues, dedup
+./prospect mine /path/to/repo --out ./mined --allow-host-exec [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...]
 ./prospect reverify ./mined --jobs 2          # re-verify emitted artifacts in their containers
 ./prospect deleak ./mined --repo /path/to/repo --name repo  # strip test-authoring directives, flag leak suspects
 ./prospect issues ./mined                      # rewrite instructions from linked issue bodies
@@ -54,6 +54,7 @@ Bug-fix diagnosis tasks do exist here, but only for repos where contributors lin
 
 ## Caveats
 
+- `mine` and `build` compile and run the mined repository's tests on your machine, as you, with your environment, so they refuse to start without `--allow-host-exec`. Only mine a repository you trust, from a clone you made yourself: a checkout someone else prepared can also run code through its git hooks and config. Running these stages in a container is planned.
 - Go repos only, for now.
 - Instances sharing reference tests are clustered by `prospect dedup`; treat clusters, not raw counts, as units of evidence.
 - Service containers are parsed from the repo's GitHub Actions workflows. Tests that need services declared only in docker-compose (a mailpit instance, say) may stay unverified.

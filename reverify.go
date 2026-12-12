@@ -236,15 +236,14 @@ cat /tmp/base.log
 echo "--FIXLOG--"
 tail -40 /tmp/fix.log
 `
+	name := "prospect-rvc-" + strings.TrimPrefix(filepath.Base(logsDir), "prospect-rv-logs-")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", "run", "--rm",
-		"-v", filepath.Join(dir, "tests")+":/tests",
-		"-v", filepath.Join(dir, "solution")+":/solution",
-		"-v", logsDir+":/logs",
-		tag, "bash", "-c", script)
+	cmd := exec.CommandContext(ctx, "docker", rvRunArgs(name, tag, dir, logsDir, script)...)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
+		// The timeout kills the docker client, not the container.
+		removeContainer(name)
 		return "", "", "", "", fmt.Errorf("container timeout")
 	}
 	if err != nil {
@@ -269,6 +268,17 @@ tail -40 /tmp/fix.log
 		return baseReward, fixReward, baseLog, fixLog, fmt.Errorf("reward file missing")
 	}
 	return baseReward, fixReward, baseLog, fixLog, nil
+}
+
+// rvRunArgs builds the docker run arguments for one trial. The task's tests
+// and solution are mounted read-only: code running in the trial must not be
+// able to change the files later trials and the shipped task use.
+func rvRunArgs(name, tag, dir, logsDir, script string) []string {
+	return []string{"run", "--rm", "--name", name,
+		"-v", filepath.Join(dir, "tests") + ":/tests:ro",
+		"-v", filepath.Join(dir, "solution") + ":/solution:ro",
+		"-v", logsDir + ":/logs",
+		tag, "bash", "-c", script}
 }
 
 func writeRVReport(root string, results []rvResult, public bool) {

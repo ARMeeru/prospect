@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-prospect has no tagged releases. Security fixes land on `main` only, so the supported version is the latest commit on `main`.
+Security fixes land on `main` and are tagged. The supported version is the latest tag or the latest commit on `main`.
 
 ## Reporting a vulnerability
 

@@ -86,7 +86,7 @@ func TestMineFixtureGolden(t *testing.T) {
 	}
 	repo := buildFixtureRepo(t)
 	out := filepath.Join(t.TempDir(), "suite")
-	if err := mine(mineConfig{Repo: repo, Out: out, Env: map[string]string{}}); err != nil {
+	if err := mine(mineConfig{Repo: repo, Out: out, Env: map[string]string{}, AllowHostExec: true}); err != nil {
 		t.Fatal(err)
 	}
 

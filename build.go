@@ -19,6 +19,8 @@ type buildConfig struct {
 	Skip   map[string]bool
 	Env    map[string]string
 	Jobs   int
+	// AllowHostExec is passed to mine; see mineConfig.
+	AllowHostExec bool
 }
 
 // runBuild executes mine → reverify → deleak → issues → dedup, recording
@@ -77,7 +79,7 @@ func runBuild(cfg buildConfig) error {
 		var err error
 		switch name {
 		case "mine":
-			err = mine(mineConfig{Repo: repo, Since: cfg.Since, Limit: cfg.Limit, Out: out, Env: cfg.Env})
+			err = mine(mineConfig{Repo: repo, Since: cfg.Since, Limit: cfg.Limit, Out: out, Env: cfg.Env, AllowHostExec: cfg.AllowHostExec})
 		case "reverify":
 			if dockerOK() != nil {
 				skipStage(name, "docker unavailable")
