@@ -2,16 +2,29 @@ package main
 
 import (
 	"fmt"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // emitTask writes a Harbor-format task directory for a verified candidate.
 func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv map[string]string) (string, error) {
 	dir := filepath.Join(outRoot, cand.id())
+	// Start from an empty directory: files left by an earlier run, symlinks
+	// included, must not decide where this run writes, and a task this run
+	// rejects must not stay behind from an earlier one.
+	if err := os.RemoveAll(dir); err != nil {
+		return "", err
+	}
+	if err := checkTaskInputs(cand, finalEnv); err != nil {
+		return "", err
+	}
 	for _, d := range []string{"environment", "tests", "solution"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			return "", err
@@ -59,7 +72,7 @@ func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv 
 	var df strings.Builder
 	df.WriteString("FROM golang:1.26-alpine\nRUN apk add --no-cache git bash build-base\nWORKDIR /app\nCOPY repo/ ./\nRUN go mod download || true\n")
 	for _, k := range sortedKeys(finalEnv) {
-		fmt.Fprintf(&df, "ENV %s=%s\n", k, finalEnv[k])
+		df.WriteString(dockerEnvLine(k, finalEnv[k]))
 	}
 	if err := os.WriteFile(filepath.Join(dir, "environment", "Dockerfile"), []byte(df.String()), 0o644); err != nil {
 		return "", err
@@ -101,6 +114,9 @@ cat /logs/verifier/reward.txt
 		return "", err
 	}
 	for _, f := range fixFiles {
+		if !filepath.IsLocal(f) {
+			return "", fmt.Errorf("fix commit path %q leaves the task directory", f)
+		}
 		if err := writeFileFromCommit(repo, cand.FixSHA, f, filepath.Join(solOverlay, f)); err != nil {
 			continue // non-text or vanished file: skip
 		}
@@ -132,6 +148,99 @@ cd /app && go build ./... || true
 		return "", err
 	}
 	return dir, nil
+}
+
+// checkTaskInputs rejects values from the mined repository that emitTask
+// would otherwise write into test.sh, the Dockerfile or task.toml unescaped,
+// or use as paths under the task directory.
+func checkTaskInputs(cand candidate, env map[string]string) error {
+	for _, n := range cand.TestNames {
+		if !isTestName(n) {
+			return fmt.Errorf("test name %q is not a Go test or fuzz function name", n)
+		}
+	}
+	for _, p := range cand.Pkgs {
+		if !isPkgPath(p) {
+			return fmt.Errorf("package path %q has characters go test does not accept", p)
+		}
+	}
+	for _, f := range cand.TestFiles {
+		if !filepath.IsLocal(f) {
+			return fmt.Errorf("test file path %q leaves the task directory", f)
+		}
+	}
+	for _, k := range sortedKeys(env) {
+		if err := checkEnv(k, env[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isTestName reports whether go test treats a function with this name as a
+// test or fuzz target: Test or Fuzz on its own, or followed by a character
+// that is not a lowercase letter (the rule cmd/go applies).
+func isTestName(name string) bool {
+	if !token.IsIdentifier(name) {
+		return false
+	}
+	for _, prefix := range []string{"Test", "Fuzz"} {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if name == prefix {
+			return true
+		}
+		r, _ := utf8.DecodeRuneInString(name[len(prefix):])
+		return !unicode.IsLower(r)
+	}
+	return false
+}
+
+// pkgSegment is the character set go test accepts in a directory name of an
+// import path; anything else fails to build with "malformed import path".
+var pkgSegment = regexp.MustCompile(`^[A-Za-z0-9._~+-]+$`)
+
+func isPkgPath(p string) bool {
+	if p == "." {
+		return true
+	}
+	if !filepath.IsLocal(p) {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." || seg == "..." || !pkgSegment.MatchString(seg) {
+			return false
+		}
+	}
+	return true
+}
+
+var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// checkEnv accepts an environment variable that can be written as a
+// Dockerfile ENV line and a TOML string without changing its meaning.
+func checkEnv(k, v string) error {
+	if !envKey.MatchString(k) {
+		return fmt.Errorf("env name %q is not a valid variable name", k)
+	}
+	if !utf8.ValidString(v) {
+		return fmt.Errorf("env %s: value is not valid UTF-8", k)
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("env %s: value contains a control character", k)
+		}
+	}
+	return nil
+}
+
+// dockerEnvLine writes an ENV instruction whose value reaches the container
+// unchanged: quoted, with the characters the Dockerfile parser treats
+// specially inside double quotes escaped.
+func dockerEnvLine(k, v string) string {
+	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`)
+	return fmt.Sprintf("ENV %s=\"%s\"\n", k, esc.Replace(v))
 }
 
 // gitArchive extracts the repo tree at sha into dest (no .git).
