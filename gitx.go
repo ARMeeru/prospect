@@ -108,6 +108,29 @@ func checkoutFiles(dir, fromSha string, files []string) error {
 	return err
 }
 
+// testFuncName reports the name of a top-level `func TestXxx(…)` or
+// `func FuzzXxx(…)` declaration added by a diff line. The name must start with
+// the prefix: `Test` inside an identifier such as newTestServer makes a helper,
+// not a test. Benchmarks are left out on purpose, because `go test -run` never
+// executes them, so grading one would report a test that never ran.
+func testFuncName(line string) (string, bool) {
+	if !strings.HasPrefix(line, "+func ") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(line, "+func ")
+	end := strings.IndexAny(rest, "( \t")
+	if end <= 0 {
+		return "", false
+	}
+	name := rest[:end]
+	for _, prefix := range []string{"Test", "Fuzz"} {
+		if strings.HasPrefix(name, prefix) && len(name) > len(prefix) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 // addedTestFuncs extracts Test/Fuzz function names added by a commit's test diff.
 func addedTestFuncs(repo, sha string, testFiles []string) []string {
 	seen := map[string]bool{}
@@ -118,23 +141,12 @@ func addedTestFuncs(repo, sha string, testFiles []string) []string {
 			continue
 		}
 		for _, line := range strings.Split(out, "\n") {
-			if strings.HasPrefix(line, "+func ") {
-				rest := strings.TrimPrefix(line, "+func ")
-				for _, prefix := range []string{"Test", "Fuzz", "Benchmark"} {
-					if i := strings.Index(rest, prefix); i >= 0 {
-						tail := rest[i+len(prefix):]
-						j := strings.IndexAny(tail, "( \t")
-						name := prefix
-						if j >= 0 {
-							name = prefix + tail[:j]
-						}
-						if !seen[name] {
-							seen[name] = true
-							names = append(names, name)
-						}
-					}
-				}
+			name, ok := testFuncName(line)
+			if !ok || seen[name] {
+				continue
 			}
+			seen[name] = true
+			names = append(names, name)
 		}
 	}
 	return names
