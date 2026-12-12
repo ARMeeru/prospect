@@ -85,9 +85,11 @@ func dirOf(p string) string {
 }
 
 // isTestFixture reports whether path is test data rather than part of the
-// code change: a file under a directory the go tool ignores (testdata, or a
-// name starting with "_", such as _fixture). The go tool never builds these
-// directories, so a fix can't depend on them, but the graded tests can.
+// code change: a file under a testdata directory or a directory whose name
+// starts with "_" (such as _fixture). Package patterns like ./... skip these
+// directories, but the go tool still builds them when code imports a package
+// from one or embeds a file from one. Fix commits mostly add files there for
+// the tests to read, so they ship with the tests.
 func isTestFixture(path string) bool {
 	dirs := strings.Split(path, "/")
 	for _, d := range dirs[:len(dirs)-1] {
