@@ -108,6 +108,7 @@ func TestEmitTaskRejectsUnsafeInputs(t *testing.T) {
 		"test name":    {func() candidate { c := good; c.TestNames = []string{"Test'x'"}; return c }(), nil},
 		"package path": {func() candidate { c := good; c.Pkgs = []string{"a;b"}; return c }(), nil},
 		"test file":    {func() candidate { c := good; c.TestFiles = []string{"../escape_test.go"}; return c }(), nil},
+		"fixture file": {func() candidate { c := good; c.FixtureFiles = []string{"../testdata/escape.txt"}; return c }(), nil},
 		"env name":     {good, map[string]string{"A B": "x"}},
 		"env value":    {good, map[string]string{"A": "x\ny"}},
 	}

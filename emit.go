@@ -186,6 +186,11 @@ func checkTaskInputs(cand candidate, env map[string]string) error {
 			return fmt.Errorf("test file path %q leaves the task directory", f)
 		}
 	}
+	for _, f := range cand.FixtureFiles {
+		if !filepath.IsLocal(f) {
+			return fmt.Errorf("fixture file path %q leaves the task directory", f)
+		}
+	}
 	for _, k := range sortedKeys(env) {
 		if err := checkEnv(k, env[k]); err != nil {
 			return err
