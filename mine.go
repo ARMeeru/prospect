@@ -10,13 +10,13 @@ import (
 )
 
 type mineConfig struct {
-	Repo          string
-	Since         string
-	Limit         int
-	Out           string
-	Env           map[string]string
+	Repo           string
+	Since          string
+	Limit          int
+	Out            string
+	Env            map[string]string
 	EmitUnverified bool
-	ProbeOnly     bool // discovery + compile probe only; no behavioral runs, no emission
+	ProbeOnly      bool // discovery + compile probe only; no behavioral runs, no emission
 	// AllowHostExec confirms that the user trusts the repository: mine builds
 	// and runs its tests on this machine, as the user, with the user's env.
 	AllowHostExec bool
@@ -26,17 +26,17 @@ type mineConfig struct {
 var errHostExec = errors.New("mine builds and runs the repository's tests on this machine, as you, with your environment; only do that for a repository you trust and cloned yourself, and pass --allow-host-exec to confirm")
 
 type resultRow struct {
-	Kind      string `json:"kind"`
-	Base      string `json:"base_sha"`
-	Fix       string `json:"fix_sha"`
-	Subject   string `json:"subject"`
-	PR        int    `json:"pr"`
-	Compiles  bool   `json:"compiles"`
-	BeforeOK  bool   `json:"before_passes"`
-	AfterOK   bool   `json:"after_passes"`
-	Verified  bool   `json:"verified"`
-	Emitted   bool   `json:"emitted"`
-	Skip      string `json:"skip,omitempty"`
+	Kind     string `json:"kind"`
+	Base     string `json:"base_sha"`
+	Fix      string `json:"fix_sha"`
+	Subject  string `json:"subject"`
+	PR       int    `json:"pr"`
+	Compiles bool   `json:"compiles"`
+	BeforeOK bool   `json:"before_passes"`
+	AfterOK  bool   `json:"after_passes"`
+	Verified bool   `json:"verified"`
+	Emitted  bool   `json:"emitted"`
+	Skip     string `json:"skip,omitempty"`
 }
 
 func mine(cfg mineConfig) error {

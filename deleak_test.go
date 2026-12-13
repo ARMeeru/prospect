@@ -11,22 +11,22 @@ func TestStripDirectives(t *testing.T) {
 		wantAbsent             string
 	}{
 		{
-			note:        "directive as second sentence in a line (the #171 regression)",
-			in:          "Exclude the unit and pagination values from the count query arguments. Add sqlmock coverage for location searches with and without text.",
+			note:         "directive as second sentence in a line (the #171 regression)",
+			in:           "Exclude the unit and pagination values from the count query arguments. Add sqlmock coverage for location searches with and without text.",
 			wantContains: "Exclude the unit and pagination values",
-			wantAbsent:  "sqlmock",
+			wantAbsent:   "sqlmock",
 		},
 		{
-			note:        "directive-only line",
-			in:          "Add unit tests for the new path.",
+			note:         "directive-only line",
+			in:           "Add unit tests for the new path.",
 			wantContains: "",
-			wantAbsent:  "unit tests",
+			wantAbsent:   "unit tests",
 		},
 		{
-			note:        "behavior sentence mentioning tests without directive verb survives",
-			in:          "Tests currently fail with a nil map. The endpoint should return 429.",
+			note:         "behavior sentence mentioning tests without directive verb survives",
+			in:           "Tests currently fail with a nil map. The endpoint should return 429.",
 			wantContains: "should return 429",
-			wantAbsent:  "",
+			wantAbsent:   "",
 		},
 	}
 	for _, c := range cases {
