@@ -55,7 +55,7 @@ func TestSanitizeTag(t *testing.T) {
 		"fix-pr171-fix-location-bind":         "prospect-rv-fix-pr171-fix-location-bind",
 		"trailing-dash-":                      "prospect-rv-trailing-dash",
 		"UPPER_and.dots":                      "prospect-rv-upper-and-dots",
-		"---":                                 "prospect-rv", // degenerate but valid
+		"---":                                 "prospect-rv",                // degenerate but valid
 		"unicode-✓-name":                      "prospect-rv-unicode---name", // docker-legal: hyphens allowed mid-tag
 		"fix-pr136-security-bounds-check-in-": "prospect-rv-fix-pr136-security-bounds-check-in",
 	}
