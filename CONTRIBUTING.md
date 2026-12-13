@@ -77,4 +77,4 @@ Rebase on `main` only when there's a conflict. I squash or merge either way.
 
 - Every subcommand parses flags with `parseHoisted`. A new flag that takes a value has to be added to that command's `valueFlags` map, or it will swallow the next argument as a positional.
 - The scoring arithmetic in `score.go` is frozen against a pre-registration, and `TestScoreParityWithPython` pins its numbers. Changes there need an issue and a discussion first.
-- Some files aren't gofmt-clean yet. Format the code you change, but don't reformat files you didn't otherwise touch; that cleanup will come as its own commit.
+- Run `gofmt` on the Go files you change. CI fails a pull request with unformatted files.
