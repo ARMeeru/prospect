@@ -5,10 +5,14 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -100,18 +104,20 @@ func afterColon(p string) int {
 type startedEnv struct {
 	Final    map[string]string
 	launched []int // host ports we bound, for readiness waits
+
+	mu       sync.Mutex // cleanup can run from a signal handler
 	cleanups []func()
 }
 
 // startServices launches each service via docker run on random host ports and
 // rewrites env values that referenced the container port.
-func (c *ciEnv) startServices() (*startedEnv, error) {
-	st := &startedEnv{Final: map[string]string{}}
+func (c *ciEnv) startServices(st *startedEnv) error {
+	st.Final = map[string]string{}
 	for k, v := range c.Env {
 		st.Final[k] = v
 	}
 	if err := dockerOK(); err != nil {
-		return nil, err
+		return err
 	}
 	for _, svc := range c.Services {
 		if svc.ContainerPort == 0 {
@@ -119,23 +125,20 @@ func (c *ciEnv) startServices() (*startedEnv, error) {
 		}
 		host := freePort()
 		name := fmt.Sprintf("prospect-%s-%d", svc.Name, time.Now().UnixNano()%1e6)
-		args := []string{"run", "-d", "--name", name, "-p", fmt.Sprintf("%d:%d", host, svc.ContainerPort)}
-		keys := make([]string, 0, len(svc.Env))
-		for k := range svc.Env {
-			keys = append(keys, k)
+		args, err := serviceRunArgs(name, host, svc)
+		if err != nil {
+			st.cleanup()
+			return err
 		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			args = append(args, "-e", k+"="+svc.Env[k])
-		}
-		args = append(args, svc.Image)
 		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
 			st.cleanup()
-			return nil, fmt.Errorf("docker run %s: %v: %s", svc.Image, err, firstLines(string(out), 3))
+			return fmt.Errorf("docker run %s: %v: %s", svc.Image, err, firstLines(string(out), 3))
 		}
 		container := svc.ContainerPort
 		st.launched = append(st.launched, host)
-		st.cleanups = append(st.cleanups, func() { exec.Command("docker", "rm", "-f", name).Run() })
+		st.mu.Lock()
+		st.cleanups = append(st.cleanups, func() { removeContainer(name) })
+		st.mu.Unlock()
 		// Rewrite job-level env values pointing at the container port.
 		for k, v := range st.Final {
 			if v == strconv.Itoa(container) {
@@ -147,7 +150,7 @@ func (c *ciEnv) startServices() (*startedEnv, error) {
 	deadline := time.Now().Add(60 * time.Second)
 	for _, host := range st.launched {
 		for time.Now().Before(deadline) {
-			conn, err := net.DialTimeout("tcp", net.JoinHostPort("localhost", strconv.Itoa(host)), time.Second)
+			conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(host)), time.Second)
 			if err == nil {
 				conn.Close()
 				break
@@ -156,13 +159,72 @@ func (c *ciEnv) startServices() (*startedEnv, error) {
 		}
 	}
 	time.Sleep(2 * time.Second) // settle
-	return st, nil
+	return nil
 }
 
+// imageRef is a plain image reference: registry, path, tag and digest
+// characters only, so the value can't be read as a docker option.
+var imageRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
+
+// serviceRunArgs builds the docker run arguments for one CI service. The port
+// is published on 127.0.0.1 only: services run with the CI workflow's default
+// credentials and must not be reachable from other machines.
+func serviceRunArgs(name string, host int, svc service) ([]string, error) {
+	if !imageRef.MatchString(svc.Image) {
+		return nil, fmt.Errorf("service %s: image %q is not a plain image reference", svc.Name, svc.Image)
+	}
+	args := []string{"run", "-d", "--name", name, "-p", fmt.Sprintf("127.0.0.1:%d:%d", host, svc.ContainerPort)}
+	keys := make([]string, 0, len(svc.Env))
+	for k := range svc.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		args = append(args, "-e", k+"="+svc.Env[k])
+	}
+	return append(args, svc.Image), nil
+}
+
+// cleanup removes every container started so far. It is safe to call more
+// than once and from a signal handler.
 func (s *startedEnv) cleanup() {
-	for _, f := range s.cleanups {
+	s.mu.Lock()
+	fs := s.cleanups
+	s.cleanups = nil
+	s.mu.Unlock()
+	for _, f := range fs {
 		f()
 	}
+}
+
+// cleanupOnSignal removes st's containers and exits when the process gets
+// SIGINT or SIGTERM, including while the services are still starting. The
+// returned func removes them on a normal return and stops the handler.
+func cleanupOnSignal(st *startedEnv) func() {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		s, ok := <-sig
+		if !ok {
+			return
+		}
+		st.cleanup()
+		if s == syscall.SIGTERM {
+			os.Exit(143)
+		}
+		os.Exit(130)
+	}()
+	return func() {
+		st.cleanup()
+		signal.Stop(sig)
+		close(sig)
+	}
+}
+
+// removeContainer stops a container at once and removes it.
+func removeContainer(name string) {
+	exec.Command("docker", "kill", name).Run()
+	exec.Command("docker", "rm", "-f", name).Run()
 }
 
 func freePort() int {

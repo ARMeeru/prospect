@@ -74,11 +74,12 @@ func cmdBuild(args []string) error {
 	public := fs.Bool("public", false, "origin is public (open-book); recorded in instance metadata")
 	skip := fs.String("skip", "", "comma-separated stages to skip (mine,reverify,deleak,issues,dedup)")
 	jobs := fs.Int("jobs", 2, "concurrent reverify builds/trials")
+	allowHostExec := fs.Bool("allow-host-exec", false, "confirm the repo is trusted: mine runs its build and tests on this machine")
 	var envs kvList
 	fs.Var(&envs, "env", "test env var KEY=VALUE (repeatable)")
 	pos := parseHoisted(fs, args, map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "env": true})
 	if len(pos) < 1 || *out == "" {
-		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> [--since DATE] [--limit N] [--public] [--skip stage,...] [--env KEY=VALUE]...")
+		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> --allow-host-exec [--since DATE] [--limit N] [--public] [--skip stage,...] [--env KEY=VALUE]...")
 		os.Exit(2)
 	}
 	skips := map[string]bool{}
@@ -100,15 +101,15 @@ func cmdBuild(args []string) error {
 		}
 		skips[s] = true
 	}
-	env := map[string]string{}
-	for _, kv := range envs {
-		if i := strings.Index(kv, "="); i > 0 {
-			env[kv[:i]] = kv[i+1:]
-		}
+	if !skips["mine"] && !*allowHostExec {
+		fmt.Fprintln(os.Stderr, "error:", errHostExec)
+		os.Exit(2)
 	}
+	env := envFlags(envs)
 	return runBuild(buildConfig{
 		Repo: pos[0], Out: *out, Since: *since, Limit: *limit,
 		Public: *public, Skip: skips, Env: env, Jobs: *jobs,
+		AllowHostExec: *allowHostExec,
 	})
 }
 
@@ -119,6 +120,7 @@ func cmdMine(args []string) error {
 	out := fs.String("out", "mined", "output directory for Harbor tasks")
 	emitUnverified := fs.Bool("emit-unverified", false, "also emit tasks that failed verification")
 	probeOnly := fs.Bool("probe-only", false, "discovery + compile probe only (funnel survey)")
+	allowHostExec := fs.Bool("allow-host-exec", false, "confirm the repo is trusted: mine runs its build and tests on this machine")
 	var envs kvList
 	fs.Var(&envs, "env", "test env var KEY=VALUE (repeatable)")
 	pos := parseHoisted(fs, args, map[string]bool{"since": true, "limit": true, "out": true, "env": true})
@@ -126,16 +128,34 @@ func cmdMine(args []string) error {
 		fmt.Fprintln(os.Stderr, "error: repo path required")
 		os.Exit(2)
 	}
+	if !*allowHostExec {
+		fmt.Fprintln(os.Stderr, "error:", errHostExec)
+		os.Exit(2)
+	}
 	cfg := mineConfig{
 		Repo: pos[0], Since: *since, Limit: *limit, Out: *out,
-		Env: map[string]string{}, EmitUnverified: *emitUnverified, ProbeOnly: *probeOnly,
-	}
-	for _, kv := range envs {
-		if i := strings.Index(kv, "="); i > 0 {
-			cfg.Env[kv[:i]] = kv[i+1:]
-		}
+		Env: envFlags(envs), EmitUnverified: *emitUnverified, ProbeOnly: *probeOnly,
+		AllowHostExec: *allowHostExec,
 	}
 	return mine(cfg)
+}
+
+// envFlags parses repeated --env KEY=VALUE flags. A value prospect can't
+// write safely into a task is a usage error.
+func envFlags(envs kvList) map[string]string {
+	env := map[string]string{}
+	for _, kv := range envs {
+		if i := strings.Index(kv, "="); i > 0 {
+			env[kv[:i]] = kv[i+1:]
+		}
+	}
+	for _, k := range sortedKeys(env) {
+		if err := checkEnv(k, env[k]); err != nil {
+			fmt.Fprintln(os.Stderr, "error: --env:", err)
+			os.Exit(2)
+		}
+	}
+	return env
 }
 
 func cmdReverify(args []string) error {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -129,6 +130,9 @@ func discover(repo, since string, limit int) ([]candidate, error) {
 			continue
 		}
 		names := addedTestFuncs(repo, c.sha, testFiles)
+		// Keep only names go test runs as tests: benchmarks and helpers
+		// such as newTestServer must not be graded.
+		names = slices.DeleteFunc(names, func(n string) bool { return !isTestName(n) })
 		if len(names) == 0 {
 			continue
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,13 @@ type mineConfig struct {
 	Env           map[string]string
 	EmitUnverified bool
 	ProbeOnly     bool // discovery + compile probe only; no behavioral runs, no emission
+	// AllowHostExec confirms that the user trusts the repository: mine builds
+	// and runs its tests on this machine, as the user, with the user's env.
+	AllowHostExec bool
 }
+
+// errHostExec is returned when mine is asked to run without AllowHostExec.
+var errHostExec = errors.New("mine builds and runs the repository's tests on this machine, as you, with your environment; only do that for a repository you trust and cloned yourself, and pass --allow-host-exec to confirm")
 
 type resultRow struct {
 	Kind      string `json:"kind"`
@@ -33,6 +40,14 @@ type resultRow struct {
 }
 
 func mine(cfg mineConfig) error {
+	if !cfg.AllowHostExec {
+		return errHostExec
+	}
+	for _, k := range sortedKeys(cfg.Env) {
+		if err := checkEnv(k, cfg.Env[k]); err != nil {
+			return fmt.Errorf("--env: %w", err)
+		}
+	}
 	repo, err := filepath.Abs(cfg.Repo)
 	if err != nil {
 		return err
@@ -63,18 +78,25 @@ func mine(cfg mineConfig) error {
 	if ciErr != nil {
 		fmt.Printf("ci parse: %v (continuing without services)\n", ciErr)
 	}
-	var started *startedEnv
-	if ci != nil && len(ci.Services) > 0 {
-		started, err = ci.startServices()
-		if err != nil {
-			fmt.Printf("services: %v (continuing without)\n", err)
-			started = nil
-		} else {
-			fmt.Printf("services up: %s\n", ci.Source)
+	if ci != nil {
+		for _, k := range sortedKeys(ci.Env) {
+			if err := checkEnv(k, ci.Env[k]); err != nil {
+				fmt.Printf("ci env: skipping %v\n", err)
+				delete(ci.Env, k)
+			}
 		}
 	}
-	if started != nil {
-		defer started.cleanup()
+	var started *startedEnv
+	if ci != nil && len(ci.Services) > 0 {
+		st := &startedEnv{}
+		// Remove the service containers on Ctrl-C too, also while they start.
+		defer cleanupOnSignal(st)()
+		if err := ci.startServices(st); err != nil {
+			fmt.Printf("services: %v (continuing without)\n", err)
+		} else {
+			started = st
+			fmt.Printf("services up: %s\n", ci.Source)
+		}
 	}
 
 	finalEnv := map[string]string{}

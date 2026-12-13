@@ -2,3 +2,6 @@ _suites/
 runs/
 mined/
 prospect
+
+/suite/
+scorecard.*

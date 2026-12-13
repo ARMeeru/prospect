@@ -18,7 +18,7 @@ func TestBuildFixtureSuite(t *testing.T) {
 	repo := buildFixtureRepo(t)
 	out := filepath.Join(t.TempDir(), "suite")
 	err := runBuild(buildConfig{
-		Repo: repo, Out: out, Jobs: 1,
+		Repo: repo, Out: out, Jobs: 1, AllowHostExec: true,
 		Skip: map[string]bool{"reverify": true, "issues": true},
 		Env:  map[string]string{},
 	})

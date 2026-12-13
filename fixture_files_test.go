@@ -162,7 +162,7 @@ func TestFixtureFilesShipWithTests(t *testing.T) {
 	}
 	repo := buildFixtureDataRepo(t)
 	out := filepath.Join(t.TempDir(), "suite")
-	if err := mine(mineConfig{Repo: repo, Out: out, Env: map[string]string{}}); err != nil {
+	if err := mine(mineConfig{AllowHostExec: true, Repo: repo, Out: out, Env: map[string]string{}}); err != nil {
 		t.Fatal(err)
 	}
 	task := filepath.Join(out, "fix-pr0-fix-cap-counts-at-100")
@@ -244,7 +244,7 @@ func TestBaseGetsTheFixtures(t *testing.T) {
 	r.commit("2026-02-02T10:00:00 +0000", "fix: bump version")
 
 	out := filepath.Join(t.TempDir(), "suite")
-	if err := mine(mineConfig{Repo: r.root, Out: out, Env: map[string]string{}}); err != nil {
+	if err := mine(mineConfig{AllowHostExec: true, Repo: r.root, Out: out, Env: map[string]string{}}); err != nil {
 		t.Fatal(err)
 	}
 	rows := readResults(t, out)
@@ -297,7 +297,7 @@ func TestCountCap(t *testing.T) {
 	r.commit("2026-02-02T10:00:00 +0000", "fix: cap counts at 100")
 
 	out := filepath.Join(t.TempDir(), "suite")
-	if err := mine(mineConfig{Repo: r.root, Out: out, Env: map[string]string{}}); err != nil {
+	if err := mine(mineConfig{AllowHostExec: true, Repo: r.root, Out: out, Env: map[string]string{}}); err != nil {
 		t.Fatal(err)
 	}
 	task := filepath.Join(out, "fix-pr0-fix-cap-counts-at-100")
