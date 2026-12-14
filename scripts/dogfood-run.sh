@@ -5,13 +5,10 @@
 #   scripts/dogfood-run.sh claude-sonnet-5 3 _suites/<name>
 set -eu
 cd "$(dirname "$0")/.."
-# Never source the user's rc (it may exit in non-interactive shells) —
-# extract the token from it instead, or inherit an already-exported one.
+# ANTHROPIC_AUTH_TOKEN must be exported and hold a Claude Code OAuth token;
+# it is passed to the agent as CLAUDE_CODE_OAUTH_TOKEN.
 export PATH="$HOME/.local/bin:$PATH"
-if [ -z "${ANTHROPIC_AUTH_TOKEN:-}" ]; then
-  ANTHROPIC_AUTH_TOKEN=$(sed -n 's/^export ANTHROPIC_AUTH_TOKEN=//p' ~/.zshrc 2>/dev/null | tail -1 | tr -d '"'"'"'')
-fi
-[ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || { echo "error: ANTHROPIC_AUTH_TOKEN not found (env or ~/.zshrc)"; exit 1; }
+[ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || { echo "error: export ANTHROPIC_AUTH_TOKEN (a Claude Code OAuth token) before running"; exit 1; }
 export CLAUDE_CODE_OAUTH_TOKEN="$ANTHROPIC_AUTH_TOKEN"
 export CLAUDE_FORCE_OAUTH=1
 
