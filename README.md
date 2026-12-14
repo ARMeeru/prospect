@@ -10,7 +10,7 @@ Public benchmarks tell you how agents do on someone else's tasks. That's useful 
 
 ## Results
 
-292 witness-verified instances from 7 repositories (294 emitted), mined in a single pass (2026-08-28):
+292 instances from 7 repositories (294 emitted), mined in a single pass (2026-08-28):
 
 | repository | post-cutoff candidates | compile-probe survivors | verified instances |
 |---|---|---|---|
@@ -23,9 +23,7 @@ Public benchmarks tell you how agents do on someone else's tasks. That's useful 
 | [jackc/pgx](https://github.com/jackc/pgx) | 94 | 58 | 31 |
 | **total** | | | **292** |
 
-Two honesty notes on these numbers. First, instances that share reference tests measure the same thing, so they're clustered at analysis time; fiber's 203 instances are really about 24 independent observations. Second, every instance above passed container verification with a failure witness: a `--- FAIL` from a graded test on the old code, which rules out a build error but doesn't show why the test failed. The failure-witness caveat below covers what this misses.
-
-To show the whole loop working end to end, we ran a 4-week pre-registered comparison with claude-code on these suites: sonnet-5 vs opus-5, 3 trials per instance, versions pinned, transcripts audited for origin fetches. Cumulative pass rates were 69% vs 74%, a gap that never exceeded a single point in any week, while opus cost 1.9× more in tokens. That comparison is the kind of recorded decision this tool exists to produce.
+Two honesty notes on these numbers. First, instances that share reference tests measure the same thing, so they're clustered at analysis time; fiber's 203 instances are really about 24 independent observations. Second, every instance above passed mine's check on the host: the new tests compile against the old code, fail on it, and pass on the fix. That check looks only at the exit code of `go test`. Re-verification in containers also records a failure witness, a `--- FAIL` from a graded test on the old code, which rules out a build error but doesn't show why the test failed; the failure-witness caveat below covers what this misses. Container re-verification so far covers echo (16 of 16), pgx (30 of 31, one discarded) and a 24-instance sample of fiber; the [datasheets](docs/datasheets) have the details.
 
 ## Usage
 
@@ -42,7 +40,7 @@ go build -o prospect .
 ./prospect audit <harbor-jobs-dir> --origin <repo-slug>  # leak audit for closed-book suites
 ```
 
-Each sweep should also go through `scripts/dogfood-run.sh`, which pins tool and agent versions to a ledger and audits the transcripts afterwards.
+Each sweep should also go through `scripts/dogfood-run.sh`, which records the tool commit, the Harbor version and a hash of the task Dockerfiles in a ledger, and audits closed-book transcripts for fetches from the private origin when `AUDIT_ORIGIN` is set.
 
 ## What it measures (and doesn't)
 

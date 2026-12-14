@@ -1,8 +1,8 @@
 #!/bin/bash
-# dogfood-run.sh — one pre-registered weekly sweep with version pinning and
-# the origin-fetch audit. Usage:
+# dogfood-run.sh — one weekly sweep that records versions in the ledger and
+# runs the origin-fetch audit. Usage:
 #   scripts/dogfood-run.sh <model> [trials] [suite-root]
-#   scripts/dogfood-run.sh claude-sonnet-5 3   # closed-book suite default
+#   scripts/dogfood-run.sh claude-sonnet-5 3 _suites/<name>
 set -eu
 cd "$(dirname "$0")/.."
 # Never source the user's rc (it may exit in non-interactive shells) —
