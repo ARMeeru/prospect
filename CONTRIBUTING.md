@@ -6,6 +6,8 @@ Thanks for helping. This is what I check when I review a pull request.
 
 If you want to take an open issue, comment on it first so two people don't work on the same thing. A small fix (a typo, a one-line bug) can go straight to a pull request without an issue.
 
+Everyone taking part in the project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 Security problems go through [private reporting](https://github.com/ARMeeru/prospect/security/advisories/new), never a public issue or PR. See [SECURITY.md](SECURITY.md).
 
 ## Running the tests
