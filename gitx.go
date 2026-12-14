@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // git runs a git command in dir and returns stdout (trimmed).
@@ -117,18 +119,48 @@ func testFuncName(line string) (string, bool) {
 	if !strings.HasPrefix(line, "+func ") {
 		return "", false
 	}
-	rest := strings.TrimPrefix(line, "+func ")
-	end := strings.IndexAny(rest, "( \t")
-	if end <= 0 {
+	name, ok := goIdent(strings.TrimPrefix(line, "+func "))
+	if !ok {
 		return "", false
 	}
-	name := rest[:end]
 	for _, prefix := range []string{"Test", "Fuzz"} {
-		if strings.HasPrefix(name, prefix) && len(name) > len(prefix) {
+		if isTestName(name, prefix) {
 			return name, true
 		}
 	}
 	return "", false
+}
+
+// goIdent reads the Go identifier at the start of s. A method declaration starts with "(",
+// so it yields no identifier and is not a test.
+func goIdent(s string) (string, bool) {
+	end := 0
+	for end < len(s) {
+		r, size := utf8.DecodeRuneInString(s[end:])
+		if r != '_' && !unicode.IsLetter(r) && !(end > 0 && unicode.IsDigit(r)) {
+			break
+		}
+		end += size
+	}
+	if end == 0 {
+		return "", false
+	}
+	return s[:end], true
+}
+
+// isTestName follows the rule `go test` uses (isTest in cmd/go): after the prefix the name
+// must end or continue with a character that is not lowercase, so `Testable` is a helper
+// while `Test`, `Test_foo` and `Test2` are tests. A type parameter follows the identifier
+// and does not belong to the name.
+func isTestName(name, prefix string) bool {
+	if !strings.HasPrefix(name, prefix) {
+		return false
+	}
+	if len(name) == len(prefix) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(name[len(prefix):])
+	return !unicode.IsLower(r)
 }
 
 // addedTestFuncs extracts Test/Fuzz function names added by a commit's test diff.

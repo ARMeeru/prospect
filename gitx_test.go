@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -64,14 +65,7 @@ func BenchmarkGreet(b *testing.B) { _ = Greet() }
 	run("add", ".")
 	run("commit", "-q", "-m", "test: add coverage")
 	sha := run("rev-parse", "HEAD")
-	return root, trimNewline(sha)
-}
-
-func trimNewline(s string) string {
-	for len(s) > 0 && (s[len(s)-1] == '\n' || s[len(s)-1] == '\r') {
-		s = s[:len(s)-1]
-	}
-	return s
+	return root, strings.TrimSpace(sha)
 }
 
 func TestAddedTestFuncsSkipsBenchmarksAndHelpers(t *testing.T) {
@@ -80,5 +74,31 @@ func TestAddedTestFuncsSkipsBenchmarksAndHelpers(t *testing.T) {
 	want := []string{"TestGreet", "FuzzGreet"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("addedTestFuncs = %v, want %v", got, want)
+	}
+}
+
+// TestTestFuncNameFollowsTheGoTestRule pins the naming rule cmd/go uses: the name is a Go
+// identifier, and after Test/Fuzz the next character is not lowercase.
+func TestTestFuncNameFollowsTheGoTestRule(t *testing.T) {
+	cases := map[string]string{
+		"+func TestGreet(t *testing.T) {":          "TestGreet",
+		"+func TestX[T any](t *testing.T) {":       "TestX",
+		"+func Test() {":                           "Test",
+		"+func Fuzz() {":                           "Fuzz",
+		"+func Test_foo(t *testing.T) {":           "Test_foo",
+		"+func Test2(t *testing.T) {":              "Test2",
+		"+func FuzzSeed(c *f.Fuzz) {":              "FuzzSeed",
+		"+func Testable() bool {":                  "",
+		"+func BenchmarkGreet(b *testing.B) {":     "",
+		"+func TestHelper() {}":                    "TestHelper",
+		"+func (r Runner) TestRun(t *testing.T) {": "",
+		"+func testGreet(t *testing.T) {":          "",
+		"+func helper() {":                         "",
+	}
+	for line, want := range cases {
+		got, ok := testFuncName(line)
+		if got != want || ok != (want != "") {
+			t.Errorf("testFuncName(%q) = %q, %v; want %q, %v", line, got, ok, want, want != "")
+		}
 	}
 }
