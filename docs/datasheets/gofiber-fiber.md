@@ -25,7 +25,7 @@ Mined task instances for coding-agent evaluation, generated from the public fix 
 ## Verification status
 
 - Fail-before/pass-after: every instance's reference tests were run against the pre-fix source (must fail) and the post-fix source (must pass), at mine time on the host.
-- Failure witness: recorded per instance; the base-direction failure is assertion-level (`--- FAIL: <expected test>`), not a build or environment error.
+- Failure witness: recorded for the 24 container-verified instances; the base-direction failure is a `--- FAIL: <expected test>` line, which rules out a build error. It doesn't rule out an environment problem such as a missing fixture.
 - Container re-verification: complete for a 24-instance cluster sample (one representative per cluster, hash-picked): 24 of 24 container-verified. The remaining 179 instances are cluster-mates of verified representatives; raw counts below are mine-time verified.
 
 ## Contamination and leakage

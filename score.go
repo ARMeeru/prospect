@@ -14,8 +14,9 @@ import (
 	"time"
 )
 
-// score implements SCORE_PREREGISTRATION.md (frozen 2026-09-06) for any
-// number of labeled Harbor job directories:
+// score scores any number of labeled Harbor job directories under these rules,
+// which replaced the instance-level Python scorecard on 2026-09-06 and haven't
+// changed since:
 //   - an instance passes when at least 2 of its trials score reward 1.0
 //   - a cluster passes when a majority of its scored member instances pass
 //   - effective-N (cluster count) is the headline denominator
@@ -30,7 +31,7 @@ const (
 	bootstrapSeed      = 1      // fixed seed: identical inputs give identical scorecards
 	alphaZ             = 1.9600 // z at two-sided alpha 0.05
 	powerZ             = 0.8416 // z at power 0.80
-	targetGap          = 0.05   // the 5-point gap the pre-registration names
+	targetGap          = 0.05   // the gap size the power estimate targets
 )
 
 var limitMarkers = []string{"session limit", "429"}
