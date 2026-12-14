@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,11 +57,7 @@ func mine(cfg mineConfig) error {
 		return fmt.Errorf("not a git repo: %s", cfg.Repo)
 	}
 	repoName := filepath.Base(repo)
-	repoURL := strings.TrimSpace(must(git(repo, "config", "--get", "remote.origin.url")))
-	if strings.HasPrefix(repoURL, "git@") {
-		repoURL = "https://" + strings.ReplaceAll(strings.TrimPrefix(repoURL, "git@"), ":", "/")
-	}
-	repoURL = strings.TrimSuffix(repoURL, ".git")
+	repoURL := publicRepoURL(strings.TrimSpace(must(git(repo, "config", "--get", "remote.origin.url"))))
 
 	cands, err := discover(repo, cfg.Since, cfg.Limit)
 	if err != nil {
@@ -249,6 +246,23 @@ func writeReports(cfg mineConfig, repo string, rows []resultRow, total, mineable
 		fmt.Fprintf(&b, "| %s | %d | %t | %s | %s |\n", r.Kind, r.PR, r.Verified, oneLine(note), oneLine(r.Subject))
 	}
 	return os.WriteFile(filepath.Join(cfg.Out, "summary.md"), []byte(b.String()), 0o644)
+}
+
+// publicRepoURL turns the origin remote into the URL a suite records in
+// suite.json and each task's source link. Userinfo, query and fragment are
+// dropped, since a clone URL can carry a token or password there and the
+// suite is meant to be shared. A remote that isn't a URL with a host, such as
+// a local path, gives "".
+func publicRepoURL(raw string) string {
+	if strings.HasPrefix(raw, "git@") {
+		raw = "https://" + strings.Replace(strings.TrimPrefix(raw, "git@"), ":", "/", 1)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return strings.TrimSuffix(u.String(), ".git")
 }
 
 func must(s string, err error) string {
