@@ -92,6 +92,7 @@ func TestTestFuncNameFollowsTheGoTestRule(t *testing.T) {
 		"+func BenchmarkGreet(b *testing.B) {":     "",
 		"+func TestHelper() {}":                    "TestHelper",
 		"+func (r Runner) TestRun(t *testing.T) {": "",
+		"+func Test'quoted'(t *testing.T) {}":      "",
 		"+func testGreet(t *testing.T) {":          "",
 		"+func helper() {":                         "",
 	}

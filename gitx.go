@@ -119,14 +119,20 @@ func testFuncName(line string) (string, bool) {
 	if !strings.HasPrefix(line, "+func ") {
 		return "", false
 	}
-	name, ok := goIdent(strings.TrimPrefix(line, "+func "))
+	rest := strings.TrimPrefix(line, "+func ")
+	name, ok := goIdent(rest)
 	if !ok {
 		return "", false
 	}
-	for _, prefix := range []string{"Test", "Fuzz"} {
-		if isTestName(name, prefix) {
-			return name, true
+	if len(rest) > len(name) {
+		switch rest[len(name)] {
+		case '(', '[', ' ', '\t':
+		default:
+			return "", false
 		}
+	}
+	if isTestName(name) {
+		return name, true
 	}
 	return "", false
 }
@@ -146,21 +152,6 @@ func goIdent(s string) (string, bool) {
 		return "", false
 	}
 	return s[:end], true
-}
-
-// isTestName follows the rule `go test` uses (isTest in cmd/go): after the prefix the name
-// must end or continue with a character that is not lowercase, so `Testable` is a helper
-// while `Test`, `Test_foo` and `Test2` are tests. A type parameter follows the identifier
-// and does not belong to the name.
-func isTestName(name, prefix string) bool {
-	if !strings.HasPrefix(name, prefix) {
-		return false
-	}
-	if len(name) == len(prefix) {
-		return true
-	}
-	r, _ := utf8.DecodeRuneInString(name[len(prefix):])
-	return !unicode.IsLower(r)
 }
 
 // addedTestFuncs extracts Test/Fuzz function names added by a commit's test diff.
