@@ -38,7 +38,10 @@ type rvResult struct {
 	FixFailAny  bool   `json:"fix_fail_any"`
 	Verdict     string `json:"verdict"` // container-verified | needs-compose | discard | build-failure
 	Witness     string `json:"failure_witness,omitempty"`
-	Note        string `json:"note,omitempty"`
+	// SupportFiles are the non-source files the fix adds. They are present
+	// in the base run, so their absence can't pass for the bug.
+	SupportFiles []string `json:"support_files,omitempty"`
+	Note         string   `json:"note,omitempty"`
 }
 
 func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
@@ -130,8 +133,17 @@ func reverifyOne(dir string) rvResult {
 	}
 	res.BuildOK = true
 
+	supportDir, support, cleanup, err := stageSupportFiles(dir)
+	if err != nil {
+		res.Verdict = "discard"
+		res.Note += "support files: " + err.Error()
+		return res
+	}
+	defer cleanup()
+	res.SupportFiles = support
+
 	for t := 1; t <= trials; t++ {
-		baseReward, fixReward, baseLog, fixLog, err := rvTrial(tag, dir)
+		baseReward, fixReward, baseLog, fixLog, err := rvTrial(tag, dir, supportDir)
 		if err != nil {
 			res.Verdict = "discard"
 			res.Note += fmt.Sprintf("trial %d: %v; ", t, err)
@@ -143,7 +155,11 @@ func reverifyOne(dir string) rvResult {
 		if basePass {
 			res.BasePassAny = true
 			res.Verdict = "discard"
-			res.Note += "base passed (bug not reliably observable)"
+			if len(support) > 0 {
+				res.Note += fmt.Sprintf("base passed with the fix's support files present (%s): the failure came from the missing files, not the bug", strings.Join(support, ", "))
+			} else {
+				res.Note += "base passed (bug not reliably observable)"
+			}
 			return res
 		}
 		if t == 1 && res.Witness == "" {
@@ -207,6 +223,90 @@ func failureWitness(baseLog string, testNames []string) string {
 	return ""
 }
 
+// stageSupportFiles copies the files the fix adds that aren't Go source or
+// build files (fixtures, templates, static assets) into a temporary
+// directory, which rvTrial applies before the base run. Only added files
+// count: a modified non-Go file can be the fix itself, and giving it to the
+// base would hide the bug. An added file can also be the fix (a missing
+// template whose absence is the bug); staging it then makes the base pass
+// and discards the task, a deliberate conservative choice. "Added" means
+// absent from environment/repo, which comes from git archive, so a modified
+// export-ignore file (.gitattributes) looks added. Returns "" and no files
+// when there are none.
+func stageSupportFiles(dir string) (string, []string, func(), error) {
+	noop := func() {}
+	overlay := filepath.Join(dir, "solution", "overlay")
+	baseRepo := filepath.Join(dir, "environment", "repo")
+	var files []string
+	err := filepath.WalkDir(overlay, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			if path == overlay && os.IsNotExist(err) {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(overlay, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if isGoBuildFile(rel) {
+			return nil
+		}
+		if _, err := os.Lstat(filepath.Join(baseRepo, filepath.FromSlash(rel))); err == nil {
+			return nil
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil || len(files) == 0 {
+		return "", nil, noop, err
+	}
+	stage, err := os.MkdirTemp("", "prospect-rv-support-")
+	if err != nil {
+		return "", nil, noop, err
+	}
+	cleanup := func() { os.RemoveAll(stage) }
+	for _, f := range files {
+		if err := copyFile(filepath.Join(overlay, filepath.FromSlash(f)), filepath.Join(stage, filepath.FromSlash(f))); err != nil {
+			cleanup()
+			return "", nil, noop, err
+		}
+	}
+	return stage, files, cleanup, nil
+}
+
+func copyFile(src, dest string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(dest, data, 0o644)
+}
+
+// isGoBuildFile reports whether the go tool compiles path or resolves
+// modules from it, which makes it part of the code change.
+func isGoBuildFile(path string) bool {
+	switch filepath.Base(path) {
+	case "go.mod", "go.sum", "go.work", "go.work.sum":
+		return true
+	}
+	if strings.HasPrefix(path, "vendor/") || strings.Contains(path, "/vendor/") {
+		return true
+	}
+	switch filepath.Ext(path) {
+	case ".go", ".s", ".S", ".sx", ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".m", ".f", ".F", ".for", ".f90", ".syso", ".swig", ".swigcxx":
+		return true
+	}
+	return false
+}
+
 // sanitizeTag builds a docker-safe repository tag from a task name.
 func sanitizeTag(name string) string {
 	trimmed := strings.Trim(regexp.MustCompile(`[^a-zA-Z0-9-]`).ReplaceAllString(strings.ToLower(name), "-"), "-")
@@ -216,15 +316,17 @@ func sanitizeTag(name string) string {
 	return "prospect-rv-" + trimmed
 }
 
-// rvTrial runs one trial: fresh container, base test → solve → fix test.
-func rvTrial(tag, dir string) (baseReward, fixReward, baseLog, fixLog string, err error) {
+// rvTrial runs one trial: fresh container, support files → base test →
+// solve → fix test. supportDir is "" when the fix adds no support files.
+func rvTrial(tag, dir, supportDir string) (baseReward, fixReward, baseLog, fixLog string, err error) {
 	logsDir, err := os.MkdirTemp("", "prospect-rv-logs-")
 	if err != nil {
 		return "", "", "", "", err
 	}
 	defer os.RemoveAll(logsDir)
 
-	script := `/tests/test.sh >/tmp/base.log 2>&1
+	script := `if [ -d /support ]; then cp -r /support/. /app/; fi
+/tests/test.sh >/tmp/base.log 2>&1
 BR=$(cat /logs/verifier/reward.txt 2>/dev/null)
 /solution/solve.sh >/dev/null 2>&1
 rm -f /logs/verifier/reward.txt
@@ -239,7 +341,7 @@ tail -40 /tmp/fix.log
 	name := "prospect-rvc-" + strings.TrimPrefix(filepath.Base(logsDir), "prospect-rv-logs-")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", rvRunArgs(name, tag, dir, logsDir, script)...)
+	cmd := exec.CommandContext(ctx, "docker", rvRunArgs(name, tag, dir, logsDir, supportDir, script)...)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		// The timeout kills the docker client, not the container.
@@ -270,15 +372,19 @@ tail -40 /tmp/fix.log
 	return baseReward, fixReward, baseLog, fixLog, nil
 }
 
-// rvRunArgs builds the docker run arguments for one trial. The task's tests
-// and solution are mounted read-only: code running in the trial must not be
-// able to change the files later trials and the shipped task use.
-func rvRunArgs(name, tag, dir, logsDir, script string) []string {
-	return []string{"run", "--rm", "--name", name,
+// rvRunArgs builds the docker run arguments for one trial. The task's tests,
+// solution and support files are mounted read-only: code running in the
+// trial must not be able to change the files later trials and the shipped
+// task use.
+func rvRunArgs(name, tag, dir, logsDir, supportDir, script string) []string {
+	args := []string{"run", "--rm", "--name", name,
 		"-v", filepath.Join(dir, "tests") + ":/tests:ro",
 		"-v", filepath.Join(dir, "solution") + ":/solution:ro",
-		"-v", logsDir + ":/logs",
-		tag, "bash", "-c", script}
+		"-v", logsDir + ":/logs"}
+	if supportDir != "" {
+		args = append(args, "-v", supportDir+":/support:ro")
+	}
+	return append(args, tag, "bash", "-c", script)
 }
 
 func writeRVReport(root string, results []rvResult, public bool) {
