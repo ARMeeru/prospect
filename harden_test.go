@@ -132,12 +132,15 @@ func TestEmitTaskRejectsUnsafeInputs(t *testing.T) {
 }
 
 func TestRvRunArgsMountsTaskFilesReadOnly(t *testing.T) {
-	args := rvRunArgs("prospect-rvc-1", "prospect-rv-x", "/suite/task", "/tmp/logs", "true")
+	args := rvRunArgs("prospect-rvc-1", "prospect-rv-x", "/suite/task", "/tmp/logs", "/tmp/support", "true")
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--name prospect-rvc-1", "/suite/task/tests:/tests:ro", "/suite/task/solution:/solution:ro", "/tmp/logs:/logs "} {
+	for _, want := range []string{"--name prospect-rvc-1", "/suite/task/tests:/tests:ro", "/suite/task/solution:/solution:ro", "/tmp/logs:/logs ", "/tmp/support:/support:ro"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("rvRunArgs = %q, missing %q", joined, want)
 		}
+	}
+	if joined := strings.Join(rvRunArgs("n", "t", "/suite/task", "/tmp/logs", "", "true"), " "); strings.Contains(joined, "/support") {
+		t.Errorf("rvRunArgs without support files = %q, mounts /support", joined)
 	}
 }
 

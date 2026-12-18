@@ -22,6 +22,14 @@ go test -short ./...  # skips the tests that start subprocesses
 
 The full run builds a small git repository from `fixture_test.go` and runs `go build` and `go test` inside it. The fixture uses its own git config, so your global signing and hook settings don't affect it.
 
+The container re-verification tests are skipped unless you ask for them. They need a running Docker daemon and pull `golang:1.26-alpine`:
+
+```bash
+PROSPECT_DOCKER_TESTS=1 go test -run TestReverify ./...
+```
+
+CI runs these tests in a separate job on every pull request, since Docker is available on the Ubuntu runners.
+
 `mine` and `build` refuse to run without `--allow-host-exec`, because they run the mined repository's tests on your machine. That flag is only for running the CLI by hand. The test suite doesn't need it.
 
 ## What a pull request needs
