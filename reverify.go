@@ -25,6 +25,10 @@ import (
 //   - trials stop early once the outcome is decided
 //   - both-directions-fail with connection errors ⇒ bucket "needs-compose",
 //     not discard: the instance is recoverable, its services are missing
+//   - a task with support files also needs one code-only pass (solution
+//     without the support files + tests): the files ship only with the
+//     solution today, so a correct code fix can't pass a task whose graded
+//     tests need them; discard pending #29
 
 var flakeRe = regexp.MustCompile(`(?i)(concurrent|waitgroup|race|mutex|goroutine|refresh|replay|serial|retry|flaky|timeout)`)
 
@@ -196,6 +200,22 @@ func reverifyOne(dir string) rvResult {
 		res.Verdict = "discard"
 		res.Note += "fix does not pass within trial budget"
 	}
+	if res.Verdict == "container-verified" && len(support) > 0 {
+		// Support files ship only with the solution, so the graded tests
+		// must also pass with the code change alone. One run is enough;
+		// the trials already established the base/fix direction.
+		reward, err := rvCodeOnlyRun(tag, dir, support)
+		if err != nil {
+			res.Verdict = "discard"
+			res.Note += "code-only run: " + err.Error()
+			return res
+		}
+		if reward != "1" {
+			res.Verdict = "discard"
+			res.Note += fmt.Sprintf("solution without the support files fails (%s): the task needs them shipped with the tests (#29)", strings.Join(support, ", "))
+			return res
+		}
+	}
 	return res
 }
 
@@ -229,10 +249,12 @@ func failureWitness(baseLog string, testNames []string) string {
 // count: a modified non-Go file can be the fix itself, and giving it to the
 // base would hide the bug. An added file can also be the fix (a missing
 // template whose absence is the bug); staging it then makes the base pass
-// and discards the task, a deliberate conservative choice. "Added" means
-// absent from environment/repo, which comes from git archive, so a modified
-// export-ignore file (.gitattributes) looks added. Returns "" and no files
-// when there are none.
+// and discards the task. The code-only run in reverifyOne likewise discards
+// tasks whose graded tests need the added files. Both are deliberate
+// conservative choices until #29 ships support files with the tests.
+// "Added" means absent from environment/repo, which comes from git archive,
+// so a modified export-ignore file (.gitattributes) looks added. Returns ""
+// and no files when there are none.
 func stageSupportFiles(dir string) (string, []string, func(), error) {
 	noop := func() {}
 	overlay := filepath.Join(dir, "solution", "overlay")
@@ -319,12 +341,6 @@ func sanitizeTag(name string) string {
 // rvTrial runs one trial: fresh container, support files → base test →
 // solve → fix test. supportDir is "" when the fix adds no support files.
 func rvTrial(tag, dir, supportDir string) (baseReward, fixReward, baseLog, fixLog string, err error) {
-	logsDir, err := os.MkdirTemp("", "prospect-rv-logs-")
-	if err != nil {
-		return "", "", "", "", err
-	}
-	defer os.RemoveAll(logsDir)
-
 	script := `if [ -d /support ]; then cp -r /support/. /app/; fi
 /tests/test.sh >/tmp/base.log 2>&1
 BR=$(cat /logs/verifier/reward.txt 2>/dev/null)
@@ -338,20 +354,10 @@ cat /tmp/base.log
 echo "--FIXLOG--"
 tail -40 /tmp/fix.log
 `
-	name := "prospect-rvc-" + strings.TrimPrefix(filepath.Base(logsDir), "prospect-rv-logs-")
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", rvRunArgs(name, tag, dir, logsDir, supportDir, script)...)
-	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		// The timeout kills the docker client, not the container.
-		removeContainer(name)
-		return "", "", "", "", fmt.Errorf("container timeout")
-	}
+	text, err := rvContainer(tag, dir, supportDir, script)
 	if err != nil {
-		return "", "", "", "", fmt.Errorf("docker run: %v: %s", err, firstLines(string(out), 3))
+		return "", "", "", "", err
 	}
-	text := string(out)
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(line, "RVBASE=") {
 			fmt.Sscanf(line, "RVBASE=%s RVFIX=%s", &baseReward, &fixReward)
@@ -370,6 +376,64 @@ tail -40 /tmp/fix.log
 		return baseReward, fixReward, baseLog, fixLog, fmt.Errorf("reward file missing")
 	}
 	return baseReward, fixReward, baseLog, fixLog, nil
+}
+
+// rvCodeOnlyRun applies the solution, removes the support files from the
+// worktree and runs the graded tests once. It answers whether the code
+// change alone passes: support files ship only with the solution today, so
+// a task whose graded tests need them can't be passed by a correct code fix
+// (#29). Returns the reward ("1" pass, "0" fail).
+func rvCodeOnlyRun(tag, dir string, support []string) (string, error) {
+	var rm strings.Builder
+	for _, f := range support {
+		fmt.Fprintf(&rm, "rm -f -- %s\n", shellQuote("/app/"+f))
+	}
+	script := `/solution/solve.sh >/dev/null 2>&1
+` + rm.String() + `/tests/test.sh >/tmp/codeonly.log 2>&1
+CR=$(cat /logs/verifier/reward.txt 2>/dev/null)
+echo "RVCODE=$CR"
+`
+	text, err := rvContainer(tag, dir, "", script)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "RVCODE=") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "RVCODE=")), nil
+		}
+	}
+	return "", fmt.Errorf("reward file missing")
+}
+
+// shellQuote single-quotes s for POSIX sh, so repo paths with spaces or
+// metacharacters stay one literal argument.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// rvContainer runs script in a fresh container with the task's tests and
+// solution mounted read-only (plus staged support files at /support when
+// supportDir is set) and returns the combined output.
+func rvContainer(tag, dir, supportDir, script string) (string, error) {
+	logsDir, err := os.MkdirTemp("", "prospect-rv-logs-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(logsDir)
+	name := "prospect-rvc-" + strings.TrimPrefix(filepath.Base(logsDir), "prospect-rv-logs-")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", rvRunArgs(name, tag, dir, logsDir, supportDir, script)...)
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		// The timeout kills the docker client, not the container.
+		removeContainer(name)
+		return "", fmt.Errorf("container timeout")
+	}
+	if err != nil {
+		return "", fmt.Errorf("docker run: %v: %s", err, firstLines(string(out), 3))
+	}
+	return string(out), nil
 }
 
 // rvRunArgs builds the docker run arguments for one trial. The task's tests,

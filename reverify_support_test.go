@@ -126,40 +126,134 @@ func buildAssetRepo(t *testing.T, realFix bool) string {
 	return r.root
 }
 
-// TestReverifyRejectsMissingSupportFileWitness mines and re-verifies both
-// asset repos in containers. It needs Docker and the golang:1.26-alpine image,
-// so it runs only with PROSPECT_DOCKER_TESTS=1.
+// unreadAssetTest grades Greeting without reading any file, so an added
+// non-Go file the fix ships alongside it can't matter to the outcome.
+const unreadAssetTest = `package asset
+
+import "testing"
+
+func TestGreetingFullWelcome(t *testing.T) {
+	if got, want := Greeting(), "hello, world"; got != want {
+		t.Fatalf("Greeting() = %q, want %q", got, want)
+	}
+}
+`
+
+// buildUnreadAssetRepo builds a repo whose fix adds docs/CHANGES.md, which
+// the graded test never reads, alongside a real code fix.
+func buildUnreadAssetRepo(t *testing.T) string {
+	t.Helper()
+	r := newTestRepo(t, "asset")
+	r.write("go.mod", "module example.com/asset\n\ngo 1.24\n")
+	r.write("greeting.go", "// Package asset is synthetic test data for the prospect test suite.\npackage asset\n\n// Greeting returns the greeting.\nfunc Greeting() string { return \"hello\" }\n")
+	r.commit("2026-03-01T10:00:00 +0000", "chore: init module")
+
+	r.write("greeting.go", "// Package asset is synthetic test data for the prospect test suite.\npackage asset\n\n// Greeting returns the greeting shown on the home page.\nfunc Greeting() string { return \"hello, world\" }\n")
+	r.write("greeting_test.go", unreadAssetTest)
+	r.write("docs/CHANGES.md", "# Changes\n\n- Greeting shows the full welcome.\n")
+	r.commit("2026-03-02T10:00:00 +0000", "fix: greeting shows the full welcome")
+	return r.root
+}
+
+// TestReverifyRejectsMissingSupportFileWitness mines and re-verifies the
+// asset repos in containers. It needs Docker and the golang:1.26-alpine
+// image, so it runs only with PROSPECT_DOCKER_TESTS=1.
 func TestReverifyRejectsMissingSupportFileWitness(t *testing.T) {
 	if os.Getenv("PROSPECT_DOCKER_TESTS") != "1" {
 		t.Skip("set PROSPECT_DOCKER_TESTS=1 to run container re-verification")
 	}
 	for _, tc := range []struct {
-		name    string
-		realFix bool
-		verdict string
+		name     string
+		repo     func(*testing.T) string
+		taskDir  string
+		verdict  string
+		support  []string
+		noteWant string
 	}{
-		{"asset-only", false, "discard"},
-		{"real-fix", true, "container-verified"},
+		{
+			name:     "asset-only",
+			repo:     func(t *testing.T) string { return buildAssetRepo(t, false) },
+			taskDir:  "fix-pr0-fix-greeting-matches-the-asset",
+			verdict:  "discard",
+			support:  []string{"assets/greeting.txt"},
+			noteWant: "missing files",
+		},
+		{
+			// The code fix is correct, but the graded test reads the asset,
+			// which ships only with the solution: an agent can't pass it.
+			name:     "real-fix",
+			repo:     func(t *testing.T) string { return buildAssetRepo(t, true) },
+			taskDir:  "fix-pr0-fix-greeting-matches-the-asset",
+			verdict:  "discard",
+			support:  []string{"assets/greeting.txt"},
+			noteWant: "#29",
+		},
+		{
+			name:     "unread-asset",
+			repo:     buildUnreadAssetRepo,
+			taskDir:  "fix-pr0-fix-greeting-shows-the-full-welcome",
+			verdict:  "container-verified",
+			support:  []string{"docs/CHANGES.md"},
+			noteWant: "",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "suite")
-			if err := mine(mineConfig{AllowHostExec: true, Repo: buildAssetRepo(t, tc.realFix), Out: out, Env: map[string]string{}}); err != nil {
+			if err := mine(mineConfig{AllowHostExec: true, Repo: tc.repo(t), Out: out, Env: map[string]string{}}); err != nil {
 				t.Fatal(err)
 			}
-			task := filepath.Join(out, "fix-pr0-fix-greeting-matches-the-asset")
-			if _, err := os.Stat(filepath.Join(task, "solution", "overlay", "assets", "greeting.txt")); err != nil {
-				t.Fatalf("precondition: asset should ship only with the solution: %v", err)
+			task := filepath.Join(out, tc.taskDir)
+			for _, f := range tc.support {
+				if _, err := os.Stat(filepath.Join(task, "solution", "overlay", filepath.FromSlash(f))); err != nil {
+					t.Fatalf("precondition: %s should ship with the solution: %v", f, err)
+				}
+				if _, err := os.Stat(filepath.Join(task, "environment", "repo", filepath.FromSlash(f))); !os.IsNotExist(err) {
+					t.Fatalf("precondition: %s should be absent from the base repo: %v", f, err)
+				}
 			}
 			r := reverifyOne(task)
 			if r.Verdict != tc.verdict {
 				t.Fatalf("verdict = %q, want %q (note: %s)", r.Verdict, tc.verdict, r.Note)
 			}
-			if !slices.Equal(r.SupportFiles, []string{"assets/greeting.txt"}) {
-				t.Errorf("support files = %v", r.SupportFiles)
+			if !slices.Equal(r.SupportFiles, tc.support) {
+				t.Errorf("support files = %v, want %v", r.SupportFiles, tc.support)
 			}
-			if !tc.realFix && !strings.Contains(r.Note, "missing files") {
-				t.Errorf("note = %q, want it to name the missing support files", r.Note)
+			if tc.noteWant != "" && !strings.Contains(r.Note, tc.noteWant) {
+				t.Errorf("note = %q, want it to contain %q", r.Note, tc.noteWant)
+			}
+			if tc.verdict == "discard" && len(tc.support) > 0 && !strings.Contains(r.Note, tc.support[0]) {
+				t.Errorf("note = %q, want it to name %s", r.Note, tc.support[0])
 			}
 		})
+	}
+}
+
+// TestReverifyStagingErrorDiscards forces stageSupportFiles to fail (an
+// unreadable overlay subdirectory) and checks reverifyOne discards with a
+// "support files:" note instead of running trials. The image build before
+// staging needs Docker; the unreadable directory needs a non-root user.
+func TestReverifyStagingErrorDiscards(t *testing.T) {
+	if os.Getenv("PROSPECT_DOCKER_TESTS") != "1" {
+		t.Skip("set PROSPECT_DOCKER_TESTS=1 to run container re-verification")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions, so staging can't be forced to fail")
+	}
+	task := t.TempDir()
+	writeTree(t, filepath.Join(task, "environment"), map[string]string{"Dockerfile": "FROM scratch\n"})
+	locked := filepath.Join(task, "solution", "overlay", "locked")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	r := reverifyOne(task)
+	if r.Verdict != "discard" {
+		t.Fatalf("verdict = %q, want discard (note: %s)", r.Verdict, r.Note)
+	}
+	if !strings.Contains(r.Note, "support files:") {
+		t.Errorf("note = %q, want the support files staging error", r.Note)
 	}
 }

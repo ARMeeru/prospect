@@ -28,6 +28,8 @@ The container re-verification tests are skipped unless you ask for them. They ne
 PROSPECT_DOCKER_TESTS=1 go test -run TestReverify ./...
 ```
 
+CI runs these tests in a separate job on every pull request, since Docker is available on the Ubuntu runners.
+
 `mine` and `build` refuse to run without `--allow-host-exec`, because they run the mined repository's tests on your machine. That flag is only for running the CLI by hand. The test suite doesn't need it.
 
 ## What a pull request needs
