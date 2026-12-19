@@ -1,0 +1,7 @@
+[tagpr]
+    releaseBranch = main
+    versionFile = -
+    vPrefix = true
+    commitPrefix = "chore(release):"
+    changelog = true
+    release = true

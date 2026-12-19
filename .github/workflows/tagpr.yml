@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: read
+
+concurrency:
+  group: tagpr
+  queue: max
+
+jobs:
+  release:
+    if: github.repository == 'ARMeeru/prospect' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Songmu/tagpr@73186501bab29a71f1a712b7b2268ee84ba29ed4 # v1.22.1
+        id: tagpr
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAGPR_TEMPLATE_TEXT: |
+            chore(release): prepare {{.NextVersion}}
+
+            Merge this PR to tag {{.NextVersion}} and publish the GitHub release.
+
+            For a minor or major bump, add `tagpr:minor` or `tagpr:major` to this PR and run the Release workflow on `main` to refresh the changelog before merging.
+
+            {{.Changelog}}
+
+      - name: Show N/A when GitHub omits new contributors
+        if: steps.tagpr.outputs.pull_request != '' || steps.tagpr.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ fromJSON(steps.tagpr.outputs.pull_request || '{}').number }}
+          TAG: ${{ steps.tagpr.outputs.tag }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          if [[ -n "$TAG" ]]; then
+            item=$(gh api "$repo/releases/tags/$TAG")
+            endpoint="releases/$(jq -er .id <<< "$item")"
+          else
+            endpoint="pulls/$PR"
+            item=$(gh api "$repo/$endpoint")
+          fi
+
+          body=$(jq -er .body <<< "$item")
+          if ! grep -Fxq '## New Contributors' <<< "$body"; then
+            gh api --method PATCH "$repo/$endpoint" --silent \
+              -f body="$body"$'\n\n## New Contributors\n\nN/A'
+          fi
