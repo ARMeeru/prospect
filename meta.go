@@ -26,6 +26,7 @@ type Meta struct {
 	TestFiles         []string `json:"test_files"`
 	FixtureFiles      []string `json:"fixture_files,omitempty"`
 	TestNames         []string `json:"test_names"`
+	BasePassing       []string `json:"base_passing_tests,omitempty"`
 	Cluster           string   `json:"cluster,omitempty"`
 	ContainerVerified bool     `json:"container_verified"`
 	OriginVisibility  string   `json:"origin_visibility,omitempty"`

@@ -29,6 +29,9 @@ type candidate struct {
 	FixtureFiles []string // test data the fix commit added or changed (see isTestFixture)
 	Pkgs         []string
 	TestNames    []string
+	// BasePassing are tests the commit adds that already pass on base;
+	// they are recorded but not graded.
+	BasePassing  []string
 	VerifierLint []string // test files flagged for message-text assertions
 	// status fields
 	compiles   bool

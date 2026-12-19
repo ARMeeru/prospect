@@ -48,6 +48,8 @@ This is a benchmark of specified changes: "here is the change, implement it corr
 
 Two structural facts to keep in mind. The compile probe deliberately throws away fixes where the new tests can't compile against the old interfaces, so the suite systematically excludes the hairy, architectural work where agents differ most. And instances whose tests reference the origin repo are open-book for any agent with network access, so those are marked `origin_visibility: public` and shouldn't be used for cross-vendor rankings. Instances from private repos are closed-book (the origin 404s for tokenless agents), and that's the column to trust.
 
+Only tests the fix adds that fail on the old code are graded. When a fix adds several tests, mine runs each one on the old code on its own; tests that already pass there say nothing about the fix, so they're left out of `test.sh` and listed as `base_passing_tests` in `meta.json` and `results.json`. Graded tests run without `-race`. A race report depends on goroutine scheduling, so a task could pass one run and fail the next, and verification needs the same result on the host, in reverify and in every trial. Fixes that only a race-enabled run catches aren't measured.
+
 Bug-fix diagnosis tasks do exist here, but only for repos where contributors link issues in their PRs (`Fixes #N`); the instruction then comes from the issue text instead of the fix description. 12 of the 294 instances are in that class. If your team adopts issue linkage, your own mined suite grows that class automatically.
 
 ## Caveats
