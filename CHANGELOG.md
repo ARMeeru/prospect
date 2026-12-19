@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.2.0](https://github.com/ARMeeru/prospect/compare/v0.1.1...v0.2.0) - 2026-12-19
+
+### Documentation
+- docs(datasheets): record the 2026-12-18 echo rebuild and re-audit by @ARMeeru in https://github.com/ARMeeru/prospect/pull/43
+
 ## [v0.1.1](https://github.com/ARMeeru/prospect/compare/v0.1.0...v0.1.1) - 2026-12-19
 
 ### Security
