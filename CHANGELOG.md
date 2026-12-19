@@ -1,0 +1,31 @@
+# Changelog
+
+## [v0.1.1](https://github.com/ARMeeru/prospect/compare/v0.1.0...v0.1.1) - 2026-12-19
+
+### Security
+- fix(scripts): take the dogfood token from the environment only by @ARMeeru in https://github.com/ARMeeru/prospect/pull/33
+- fix(mine): drop credentials from the recorded origin URL by @ARMeeru in https://github.com/ARMeeru/prospect/pull/34
+### Bug fixes
+- mine: ship test fixtures with the tests, not the solution by @suvvvv in https://github.com/ARMeeru/prospect/pull/15
+- fix(reverify): give the base run the support files the fix adds by @ARMeeru in https://github.com/ARMeeru/prospect/pull/35
+- fix(gitx): grade only `Test*` and `Fuzz*` functions a new commit adds (#9) by @Beehtrix in https://github.com/ARMeeru/prospect/pull/13
+### Documentation
+- docs: add contributing guide, PR template and issue forms by @ARMeeru in https://github.com/ARMeeru/prospect/pull/27
+- docs: label task-quality reports from the issue form by @ARMeeru in https://github.com/ARMeeru/prospect/pull/28
+- docs: drop claims the repo can't back up by @ARMeeru in https://github.com/ARMeeru/prospect/pull/31
+- docs: add a code of conduct by @ARMeeru in https://github.com/ARMeeru/prospect/pull/32
+- docs: map the build pipeline in the contributor guide by @ARMeeru in https://github.com/ARMeeru/prospect/pull/39
+### Maintenance
+- style: gofmt the remaining files and check formatting in CI by @ARMeeru in https://github.com/ARMeeru/prospect/pull/30
+- ci: group GitHub release notes by pull request label by @ARMeeru in https://github.com/ARMeeru/prospect/pull/40
+- ci: keep a release PR open and publish on merge with tagpr by @ARMeeru in https://github.com/ARMeeru/prospect/pull/41
+
+## [v0.1.0](https://github.com/ARMeeru/prospect/commits/v0.1.0) - 2026-12-12
+
+- Phase 1: build, score, metadata unification by @ARMeeru in https://github.com/ARMeeru/prospect/pull/1
+- docs(datasheets): record echo container re-verification by @ARMeeru in https://github.com/ARMeeru/prospect/pull/2
+- docs(readme): note what the failure witness misses by @ARMeeru in https://github.com/ARMeeru/prospect/pull/16
+- docs(datasheets): list known problems in the echo tasks by @ARMeeru in https://github.com/ARMeeru/prospect/pull/17
+- ci: add CI workflow, Dependabot config and security policy by @ARMeeru in https://github.com/ARMeeru/prospect/pull/24
+- Ignore generated suite and scorecards by @Rewaskc02-lang in https://github.com/ARMeeru/prospect/pull/23
+- fix!: require --allow-host-exec and harden task emission by @ARMeeru in https://github.com/ARMeeru/prospect/pull/25
