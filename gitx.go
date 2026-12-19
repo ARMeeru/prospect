@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // git runs a git command in dir and returns stdout (trimmed).
@@ -108,6 +110,51 @@ func checkoutFiles(dir, fromSha string, files []string) error {
 	return err
 }
 
+// testFuncName reports the name of a top-level `func TestXxx(…)` or
+// `func FuzzXxx(…)` declaration added by a diff line. The name must start with
+// the prefix: `Test` inside an identifier such as newTestServer makes a helper,
+// not a test. Benchmarks are left out on purpose, because `go test -run` never
+// executes them, so grading one would report a test that never ran.
+func testFuncName(line string) (string, bool) {
+	if !strings.HasPrefix(line, "+func ") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(line, "+func ")
+	name, ok := goIdent(rest)
+	if !ok {
+		return "", false
+	}
+	if len(rest) <= len(name) {
+		return "", false
+	}
+	switch rest[len(name)] {
+	case '(', '[':
+	default:
+		return "", false
+	}
+	if isTestName(name) {
+		return name, true
+	}
+	return "", false
+}
+
+// goIdent reads the Go identifier at the start of s. A method declaration starts with "(",
+// so it yields no identifier and is not a test.
+func goIdent(s string) (string, bool) {
+	end := 0
+	for end < len(s) {
+		r, size := utf8.DecodeRuneInString(s[end:])
+		if r != '_' && !unicode.IsLetter(r) && !(end > 0 && unicode.IsDigit(r)) {
+			break
+		}
+		end += size
+	}
+	if end == 0 {
+		return "", false
+	}
+	return s[:end], true
+}
+
 // addedTestFuncs extracts Test/Fuzz function names added by a commit's test diff.
 func addedTestFuncs(repo, sha string, testFiles []string) []string {
 	seen := map[string]bool{}
@@ -118,23 +165,12 @@ func addedTestFuncs(repo, sha string, testFiles []string) []string {
 			continue
 		}
 		for _, line := range strings.Split(out, "\n") {
-			if strings.HasPrefix(line, "+func ") {
-				rest := strings.TrimPrefix(line, "+func ")
-				for _, prefix := range []string{"Test", "Fuzz", "Benchmark"} {
-					if i := strings.Index(rest, prefix); i >= 0 {
-						tail := rest[i+len(prefix):]
-						j := strings.IndexAny(tail, "( \t")
-						name := prefix
-						if j >= 0 {
-							name = prefix + tail[:j]
-						}
-						if !seen[name] {
-							seen[name] = true
-							names = append(names, name)
-						}
-					}
-				}
+			name, ok := testFuncName(line)
+			if !ok || seen[name] {
+				continue
 			}
+			seen[name] = true
+			names = append(names, name)
 		}
 	}
 	return names
