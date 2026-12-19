@@ -1,0 +1,120 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// leftoverRe matches what #7 found in Echo instructions: trailers, squash
+// separators and PR-template headings.
+var leftoverRe = regexp.MustCompile(`(?im)(co-authored-by:|^-{3,}$|^\*?\s*<[A-Za-z ]+>\s*$)`)
+
+// TestCleanCommitBodyEcho cleans the Echo fix commit bodies named in #7,
+// kept in testdata/instructions.
+func TestCleanCommitBodyEcho(t *testing.T) {
+	cases := map[string]string{
+		"echo-pr2599.txt": "stay within the served root.",
+		"echo-pr2629.txt": "updated to the field-prefixed form.",
+		"echo-pr3023.txt": "routing benchmarks used to measure both this and the companion router PR.",
+		"echo-pr2994.txt": "the only place where the appending happens for WebSocket Upgrade requests.",
+	}
+	for file, last := range cases {
+		raw, err := os.ReadFile(filepath.Join("testdata", "instructions", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := cleanCommitBody(string(raw), instructionBodyLimit)
+		if m := leftoverRe.FindString(got); m != "" {
+			t.Errorf("%s: cleaned body still has %q:\n%s", file, m, got)
+		}
+		if !strings.HasSuffix(strings.TrimSuffix(got, " …"), last) {
+			t.Errorf("%s: cleaned body doesn't end with %q:\n%s", file, last, got)
+		}
+		if len(got) > instructionBodyLimit+len(" …") || strings.Contains(got, "\n\n\n") {
+			t.Errorf("%s: cleaned body is %d bytes or keeps blank-line runs:\n%q", file, len(got), got)
+		}
+	}
+}
+
+func TestCleanCommitBody(t *testing.T) {
+	cases := map[string]string{
+		"Counts below zero clamp to zero instead of passing through.":                      "Counts below zero clamp to zero instead of passing through.",
+		"Return <nil> instead of an empty slice; callers check for nil.":                   "Return <nil> instead of an empty slice; callers check for nil.",
+		"Fix it.\n\n<!-- Describe your change -->\nDetails.\r\n\r\nSigned-off-by: A <a@x>": "Fix it.\n\nDetails.",
+		"* <Description>\n\nFix it.\n\n---------\n\nCo-authored-by: B <b@x>\n":             "Fix it.",
+	}
+	for in, want := range cases {
+		if got := cleanCommitBody(in, instructionBodyLimit); got != want {
+			t.Errorf("cleanCommitBody(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// emit cut bodies at byte 1200, which split pr2994 at "(RFC 9…" and can
+// split a multi-byte character.
+func TestCleanCommitBodyCut(t *testing.T) {
+	long := strings.Repeat("First sentence here. ", 40) + "\n\n" + strings.Repeat("x", 400)
+	if got, want := cleanCommitBody(long, 600), strings.TrimSpace(strings.Repeat("First sentence here. ", 28))+" …"; got != want {
+		t.Errorf("cleanCommitBody cut at %q, want a sentence end", got[len(got)-30:])
+	}
+	for limit := 1; limit < 40; limit++ {
+		got := cleanCommitBody(strings.Repeat("界", 500), limit)
+		if !utf8.ValidString(got) || len(strings.TrimSuffix(got, " …")) > limit {
+			t.Fatalf("cleanCommitBody(limit %d) = %q, want valid UTF-8 within the limit", limit, got)
+		}
+	}
+}
+
+// TestMineCleansInstruction mines a squash-merged fix whose body has a PR
+// template heading and a co-author trailer, and checks instruction.md.
+func TestMineCleansInstruction(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go build/test subprocesses")
+	}
+	r := newTestRepo(t, "instr")
+	r.write("go.mod", "module example.com/fixturedata\n\ngo 1.24\n")
+	r.write("count.go", countGo)
+	r.commit("2026-02-01T10:00:00 +0000", "chore: init module")
+	r.write("count.go", `// Package fixturedata is synthetic test data for the prospect test suite.
+package fixturedata
+
+// Count returns the number of items, capped at 100.
+func Count(n int) int {
+	if n > 100 {
+		return 100
+	}
+	return n
+}
+`)
+	r.write("count_test.go", `package fixturedata
+
+import "testing"
+
+func TestCountCap(t *testing.T) {
+	if got := Count(500); got != 100 {
+		t.Fatalf("Count(500) = %d, want 100", got)
+	}
+}
+`)
+	r.commit("2026-02-02T10:00:00 +0000", "fix: cap counts at 100 (#7)\n\n* <Description>\n\nCount caps at 100.\n\nCo-Authored-By: Bot <bot@example.com>\n\n---------\n\nCo-authored-by: Bot <bot@example.com>")
+
+	out := filepath.Join(t.TempDir(), "suite")
+	if err := mine(mineConfig{AllowHostExec: true, Repo: r.root, Out: out, Env: map[string]string{}}); err != nil {
+		t.Fatal(err)
+	}
+	tasks, _ := filepath.Glob(filepath.Join(out, "fix-pr7-*", "instruction.md"))
+	if len(tasks) != 1 {
+		t.Fatalf("want one emitted task, got %v (results: %+v)", tasks, readResults(t, out))
+	}
+	instr, err := os.ReadFile(tasks[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := leftoverRe.FindString(string(instr)); m != "" || !strings.Contains(string(instr), "\n\nCount caps at 100.\n\nImplement the change") {
+		t.Errorf("instruction.md not cleaned (found %q):\n%s", m, instr)
+	}
+}

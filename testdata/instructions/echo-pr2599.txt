@@ -1,0 +1,23 @@
+* fix(middleware/static): don't double-unescape request path (#2599)
+
+http.Request.URL.Path is already decoded by net/http, but the static
+middleware unescaped it again by default, so files whose names contain a
+percent sign were not downloadable ("/100%25.txt" -> "invalid URL escape").
+
+Default pathUnescape to false; only the wildcard param from a group route
+(set explicitly below) may still be escaped and is handled by the existing
+DisablePathUnescaping toggle.
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+
+* test(static): add percent-encoded traversal-protection case (#2599)
+
+Companion test confirming that defaulting pathUnescape to false does not
+weaken traversal protection — single-, double-, and dot-encoded "../" all
+stay within the served root.
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+
+---------
+
+Co-authored-by: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
