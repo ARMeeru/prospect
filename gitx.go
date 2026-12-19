@@ -124,12 +124,13 @@ func testFuncName(line string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if len(rest) > len(name) {
-		switch rest[len(name)] {
-		case '(', '[', ' ', '\t':
-		default:
-			return "", false
-		}
+	if len(rest) <= len(name) {
+		return "", false
+	}
+	switch rest[len(name)] {
+	case '(', '[':
+	default:
+		return "", false
 	}
 	if isTestName(name) {
 		return name, true

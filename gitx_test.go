@@ -93,6 +93,8 @@ func TestTestFuncNameFollowsTheGoTestRule(t *testing.T) {
 		"+func TestHelper() {}":                    "TestHelper",
 		"+func (r Runner) TestRun(t *testing.T) {": "",
 		"+func Test'quoted'(t *testing.T) {}":      "",
+		"+func Test 'q'(t *testing.T) {}":          "",
+		"+func TestX":                              "",
 		"+func testGreet(t *testing.T) {":          "",
 		"+func helper() {":                         "",
 	}
