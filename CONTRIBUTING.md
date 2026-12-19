@@ -10,6 +10,24 @@ Everyone taking part in the project follows the [Code of Conduct](CODE_OF_CONDUC
 
 Security problems go through [private reporting](https://github.com/ARMeeru/prospect/security/advisories/new), never a public issue or PR. See [SECURITY.md](SECURITY.md).
 
+## Architecture
+
+prospect is a single Go package. `main.go` handles the CLI. You can run each stage on its own or let `runBuild` in [build.go](build.go) run them in order. Check `suite.json` to see which stages ran. For example, `build` skips `reverify` when Docker is unavailable.
+
+```text
+mine -> reverify -> deleak -> issues -> dedup
+```
+
+If a commit never makes it into the suite, start in [discover.go](discover.go) for the selection rules, then [mine.go](mine.go) for the host checks. The new tests must compile against the old code, fail on it and pass on the fix.
+
+If a task passes those checks but fails in Docker, look at what [emit.go](emit.go) puts in the Harbor task. [reverify.go](reverify.go) runs the shipped verifier and looks for a graded test that fails on the old code. A build error alone doesn't count.
+
+`deleak` strips requests to write tests from the task instructions. `issues` can then replace the instructions with the body of a linked issue.
+
+`dedup` groups tasks that share reference test files. When you score a Harbor run, [score.go](score.go) counts each cluster once. A cluster passes if a majority of its scored tasks pass.
+
+When you change task metadata, use `loadMeta` and `saveMeta` in [meta.go](meta.go). `saveMeta` writes `meta.json` and regenerates the `[metadata]` section of `task.toml` from the same record.
+
 ## Running the tests
 
 You need Go 1.26 (the version in `go.mod`) and `git` on your PATH. Docker is not needed for the tests.
