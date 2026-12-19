@@ -2,10 +2,14 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -30,29 +34,94 @@ func stripDirectives(body string) string {
 	return strings.TrimSpace(directiveRe.ReplaceAllString(body, ""))
 }
 
-// changedSymbols extracts Go function/method names appearing in the fix
-// commit's non-test diff hunk headers.
+// changedLines returns the post-fix line numbers of the lines a diff adds or
+// removes. Context lines are skipped: a hunk header names the nearest function
+// declared before the hunk, and a hunk carries three context lines before the
+// change, so neither can name the symbol the change is in (issue #12).
+func changedLines(diff string) []int {
+	var lines []int
+	hunkRe := regexp.MustCompile(`^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@`)
+	inHunk := false
+	newLine := 0
+	for _, line := range strings.Split(diff, "\n") {
+		if m := hunkRe.FindStringSubmatch(line); m != nil {
+			inHunk = true
+			n, err := strconv.Atoi(m[1])
+			if err != nil {
+				inHunk = false
+				continue
+			}
+			newLine = n
+			continue
+		}
+		if !inHunk {
+			continue
+		}
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case '+':
+			lines = append(lines, newLine)
+			newLine++
+		case '-':
+			lines = append(lines, newLine)
+		case ' ', '\\':
+			newLine++
+		default:
+			inHunk = false
+		}
+	}
+	return lines
+}
+
+// enclosingSymbols returns the names of the top-level functions and methods
+// whose bodies cover one of the given post-fix line ranges.
+func enclosingSymbols(src string, lines []int) []string {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "src.go", src, 0)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		start := fset.Position(fn.Pos()).Line
+		end := fset.Position(fn.End()).Line
+		for _, ln := range lines {
+			if start <= ln && ln <= end {
+				names = append(names, fn.Name.Name)
+				break
+			}
+		}
+	}
+	return names
+}
+
+// changedSymbols extracts the Go function and method names that enclose the
+// lines the fix commit changes in each non-test source file. Symbols come from
+// go/parser on the post-fix file, so a change that directly follows another
+// function's definition names the function it is in (issue #12).
 func changedSymbols(repo, fixSha string, srcFiles []string) []string {
 	seen := map[string]bool{}
-	hunkRe := regexp.MustCompile(`^@@ .* @@ ?(.*)$`)
-	symRe := regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\(`)
 	for _, f := range srcFiles {
-		out, err := git(repo, "show", fixSha, "--", f)
+		diff, err := git(repo, "show", fixSha, "--", f)
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(out, "\n") {
-			if !strings.HasPrefix(line, "@@ ") {
-				continue
-			}
-			if m := hunkRe.FindStringSubmatch(line); m != nil {
-				for _, s := range symRe.FindAllStringSubmatch(m[1], -1) {
-					name := strings.TrimSuffix(s[1], "(")
-					if len(name) > 3 && !seen[name] {
-						seen[name] = true
-					}
-				}
-			}
+		lines := changedLines(diff)
+		if len(lines) == 0 {
+			continue
+		}
+		src, err := git(repo, "show", fixSha+":"+f)
+		if err != nil {
+			continue
+		}
+		for _, name := range enclosingSymbols(src, lines) {
+			seen[name] = true
 		}
 	}
 	var syms []string
