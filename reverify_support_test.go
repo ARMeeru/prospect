@@ -228,14 +228,11 @@ func TestReverifyRejectsMissingSupportFileWitness(t *testing.T) {
 	}
 }
 
-// TestReverifyStagingErrorDiscards forces stageSupportFiles to fail (an
-// unreadable overlay subdirectory) and checks reverifyOne discards with a
-// "support files:" note instead of running trials. The image build before
-// staging needs Docker; the unreadable directory needs a non-root user.
-func TestReverifyStagingErrorDiscards(t *testing.T) {
-	if os.Getenv("PROSPECT_DOCKER_TESTS") != "1" {
-		t.Skip("set PROSPECT_DOCKER_TESTS=1 to run container re-verification")
-	}
+// TestReverifyStagingErrorInfraError forces stageSupportFiles to fail (an
+// unreadable overlay subdirectory) and checks reverifyOne reports
+// infra-error with a "support files:" note instead of running trials. The
+// unreadable directory needs a non-root user.
+func TestReverifyStagingErrorInfraError(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions, so staging can't be forced to fail")
 	}
@@ -249,9 +246,14 @@ func TestReverifyStagingErrorDiscards(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	installRVStub(t, rvStub{
+		build:    func(tag, dir string) error { return nil },
+		trial:    unexpectedTrial(t),
+		codeOnly: unexpectedCodeOnly(t),
+	})
 	r := reverifyOne(task)
-	if r.Verdict != "discard" {
-		t.Fatalf("verdict = %q, want discard (note: %s)", r.Verdict, r.Note)
+	if r.Verdict != "infra-error" {
+		t.Fatalf("verdict = %q, want infra-error (note: %s)", r.Verdict, r.Note)
 	}
 	if !strings.Contains(r.Note, "support files:") {
 		t.Errorf("note = %q, want the support files staging error", r.Note)
