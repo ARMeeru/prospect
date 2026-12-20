@@ -158,6 +158,7 @@ cd /app && go build ./... || true
 		TestFiles:    cand.TestFiles,
 		FixtureFiles: cand.FixtureFiles,
 		TestNames:    cand.TestNames,
+		BasePassing:  cand.BasePassing,
 		VerifierLint: cand.VerifierLint,
 		StagesRun:    []string{"mine"},
 	}
