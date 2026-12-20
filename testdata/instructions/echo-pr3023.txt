@@ -1,0 +1,44 @@
+* perf(json): reuse pooled buffer for JSON deserialization
+
+DefaultJSONSerializer.Deserialize used json.NewDecoder(body).Decode(),
+which allocates a decoder and its internal read buffer on every JSON
+request. Read the body into a capped pooled buffer and decode with
+json.Unmarshal instead; Unmarshal does not retain the input slice, so the
+buffer is safe to reuse. The pool drops oversized buffers (>64 KiB) so a
+large body cannot pin memory.
+
+BenchmarkBind_JSON: 1008 B -> 312 B/op (-69%), 9 -> 7 allocs, ~12% faster.
+
+Behavioral note: json.Unmarshal is stricter than Decode — it rejects
+trailing data after the JSON value and reports "unexpected end of JSON
+input" for truncated bodies (both still 400 Bad Request). Two bind tests
+asserting the old "unexpected EOF" message are updated to match.
+
+Also add a general ServeHTTP/JSON benchmark suite (perf_bench_test.go):
+BenchmarkBind_JSON now builds the request once and resets a reusable body
+instead of calling httptest.NewRequest inside the loop (which dominated
+the old measurement), plus BenchmarkJSONSerialize/Deserialize and the
+routing benchmarks used to measure both this and the companion router PR.
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+
+* test(json): cover pooled-buffer Deserialize behaviors
+
+Add correctness coverage for the new pooled-buffer JSON deserializer,
+addressing gaps surfaced in review:
+
+- RejectsTrailingData: documents that json.Unmarshal rejects content after
+  the first top-level value (a behavior change from streaming json.Decoder).
+- PooledBufferReuse: long body followed by a short one must not leak stale
+  bytes through the reused buffer.
+- PooledBufferConcurrent: many goroutines decoding distinct bodies; under
+  -race this catches any aliasing/missing-reset regression (data bleed).
+- LargeBodyThenNormal: exercises the >64 KiB buffer-cap path and that the
+  oversized buffer does not corrupt the next request.
+- BodyReadError: a failing body read surfaces as 400, matching prior behavior.
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+
+---------
+
+Co-authored-by: Claude Opus 4.8 (1M context) <noreply@anthropic.com>

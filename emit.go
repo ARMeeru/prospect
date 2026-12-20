@@ -32,12 +32,9 @@ func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv 
 	}
 
 	// instruction.md — what the agent sees. No mention of hidden tests or fix.
-	body := commitBody(repo, cand.FixSHA)
-	if len(body) > 1200 {
-		body = body[:1200] + "…"
-	}
+	body := cleanCommitBody(commitBody(repo, cand.FixSHA), instructionBodyLimit)
 	instr := fmt.Sprintf("# %s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nImplement the change described above, following the repository's existing patterns. Your work will be validated by hidden verification tests.\n",
-		cand.Subject, repoName, strings.TrimSpace(body))
+		cand.Subject, repoName, body)
 	if err := os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(instr), 0o644); err != nil {
 		return "", err
 	}
@@ -309,6 +306,67 @@ func writeBlobFromCommit(repo, sha, path, dest string) error {
 		return err
 	}
 	return os.WriteFile(dest, out, 0o644)
+}
+
+// instructionBodyLimit is the most bytes of commit body an instruction keeps.
+const instructionBodyLimit = 1200
+
+// trailerRe matches git trailer lines. Squash merges keep each squashed
+// commit's trailers, so they appear mid-body as well as at the end.
+var trailerRe = regexp.MustCompile(`(?im)^[ \t]*(co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by|suggested-by|helped-by|cc|change-id):[ \t].*$`)
+
+// separatorRe matches the dashed line GitHub puts before a squash merge's
+// collected trailers.
+var separatorRe = regexp.MustCompile(`(?m)^[ \t]*-{3,}[ \t]*$`)
+
+// placeholderRe matches a line that is only a PR-template heading such as
+// "<Description>" or "* <Backwards compatibility>", left in by an author who
+// wrote under it instead of replacing it.
+var placeholderRe = regexp.MustCompile(`(?m)^[ \t]*(?:[*-][ \t]+)?<[A-Za-z][A-Za-z /-]{0,40}>[ \t]*$`)
+
+var htmlCommentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+var blankRunRe = regexp.MustCompile(`\n[ \t]*(?:\n[ \t]*)+\n`)
+
+// cleanCommitBody turns a fix commit body into instruction text: trailers,
+// squash separators and template placeholders are removed, and a body
+// longer than limit bytes is cut at the last sentence end, or failing that
+// the last line break or space, that keeps at least half of it, never
+// inside a character.
+func cleanCommitBody(body string, limit int) string {
+	s := strings.ReplaceAll(body, "\r\n", "\n")
+	s = htmlCommentRe.ReplaceAllString(s, "")
+	s = trailerRe.ReplaceAllString(s, "")
+	s = separatorRe.ReplaceAllString(s, "")
+	s = placeholderRe.ReplaceAllString(s, "")
+	s = blankRunRe.ReplaceAllString(s, "\n\n")
+	s = strings.TrimSpace(s)
+	if len(s) <= limit {
+		return s
+	}
+	return strings.TrimSpace(s[:cutPoint(s, limit)]) + " …"
+}
+
+// cutPoint returns where to cut s so the result is at most limit bytes.
+func cutPoint(s string, limit int) int {
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	head := s[:limit]
+	floor := limit / 2
+	best := -1
+	for _, end := range []string{". ", ".\n", "! ", "!\n", "? ", "?\n"} {
+		if i := strings.LastIndex(head, end); i >= 0 && i+1 > best {
+			best = i + 1
+		}
+	}
+	if best >= floor {
+		return best
+	}
+	if i := strings.LastIndexAny(head, "\n "); i >= floor {
+		return i
+	}
+	return limit
 }
 
 func shellPkgPaths(pkgs []string) string {

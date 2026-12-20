@@ -1,0 +1,9 @@
+bindData had the field name (inputFieldName) in scope but returned bare
+conversion errors, so c.Bind() failures gave no indication of which field
+failed (e.g. "strconv.ParseInt: parsing \"10a\"..."). Wrap the conversion
+errors with the field name using %w so errors.Is/As still work.
+
+Matches the wrap proposed by the reporter in the issue thread. Existing
+tests that asserted the bare message are updated to the field-prefixed form.
+
+Co-authored-by: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
