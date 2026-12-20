@@ -160,6 +160,58 @@ func TestReverifyBasePassOnTrial1Discards(t *testing.T) {
 	}
 }
 
+func TestReverifyConnectionErrorAfterPassIsFlaky(t *testing.T) {
+	root := t.TempDir()
+	dir := writeRVTask(t, root, "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})
+	calls := 0
+	installRVStub(t, rvStub{
+		build: func(tag, dir string) error { return nil },
+		trial: scriptedTrials([]scriptedTrialResult{
+			cleanTrial(),
+			{
+				base:    "0",
+				fix:     "0",
+				baseLog: "--- FAIL: TestX (0.00s)\n",
+				fixLog:  "dial tcp 127.0.0.1:5432: connect: connection refused",
+			},
+			cleanTrial(),
+		}, &calls),
+		codeOnly: unexpectedCodeOnly(t),
+	})
+	r := reverifyOne(dir)
+	if r.Verdict != "flaky" {
+		t.Fatalf("verdict = %q, want flaky (note: %s)", r.Verdict, r.Note)
+	}
+	if r.Trials != 3 || calls != 3 {
+		t.Errorf("trials_run = %d, calls = %d, want 3", r.Trials, calls)
+	}
+}
+
+func TestReverifyConnectionErrorOnFirstFixFailureNeedsCompose(t *testing.T) {
+	root := t.TempDir()
+	dir := writeRVTask(t, root, "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})
+	calls := 0
+	installRVStub(t, rvStub{
+		build: func(tag, dir string) error { return nil },
+		trial: scriptedTrials([]scriptedTrialResult{
+			{
+				base:    "0",
+				fix:     "0",
+				baseLog: "--- FAIL: TestX (0.00s)\n",
+				fixLog:  "dial tcp 127.0.0.1:5432: connect: connection refused",
+			},
+		}, &calls),
+		codeOnly: unexpectedCodeOnly(t),
+	})
+	r := reverifyOne(dir)
+	if r.Verdict != "needs-compose" {
+		t.Fatalf("verdict = %q, want needs-compose (note: %s)", r.Verdict, r.Note)
+	}
+	if r.Trials != 1 || calls != 1 {
+		t.Errorf("trials_run = %d, calls = %d, want 1", r.Trials, calls)
+	}
+}
+
 func TestReverifyFlakyCountedSeparately(t *testing.T) {
 	root := t.TempDir()
 	dir := writeRVTask(t, root, "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})

@@ -110,8 +110,8 @@ func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
 		go func(dir string) {
 			defer wg.Done()
 			sem <- struct{}{}
+			defer func() { <-sem }()
 			r := reverifyOne(dir)
-			<-sem
 			mu.Lock()
 			results = append(results, r)
 			mu.Unlock()
@@ -224,7 +224,8 @@ func reverifyOne(dir string) rvResult {
 		}
 		if !fixPass {
 			// retry within the trial budget to separate flake from hard fail;
-			// persistent fix-fail (or env-error signature) discards.
+			// a connection-error signature before any fix pass means services
+			// are missing, while after a pass it is just a flaky trial.
 			res.FixFailAny = true
 			if !fixPassAny && envErrRe.MatchString(fixLog) {
 				res.Verdict = "needs-compose"
