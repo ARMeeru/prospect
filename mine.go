@@ -37,7 +37,10 @@ type resultRow struct {
 	AfterOK  bool   `json:"after_passes"`
 	Verified bool   `json:"verified"`
 	Emitted  bool   `json:"emitted"`
-	Skip     string `json:"skip,omitempty"`
+	// BasePassing lists added tests that already pass on base. They are
+	// still graded, as regression guards.
+	BasePassing []string `json:"base_passing_tests,omitempty"`
+	Skip        string   `json:"skip,omitempty"`
 }
 
 func mine(cfg mineConfig) error {
@@ -187,6 +190,10 @@ func mine(cfg mineConfig) error {
 				cand.VerifierLint = flagged
 				fmt.Printf("  lint: message-assertion tests in %s\n", strings.Join(flagged, ", "))
 			}
+			if failing, passing := splitBasePassing(wtBase, cand.Pkgs, cand.TestNames, finalEnv); len(passing) > 0 && len(failing) > 0 {
+				cand.BasePassing, row.BasePassing = passing, passing
+				fmt.Printf("  regression guards, already pass on base: %s\n", strings.Join(passing, ", "))
+			}
 			row.BeforeOK, _ = runGoTest(wtBase, cand.Pkgs, cand.TestNames, finalEnv)
 			row.AfterOK, _ = runGoTest(wtFix, cand.Pkgs, cand.TestNames, finalEnv)
 			row.Verified = !row.BeforeOK && row.AfterOK
@@ -229,6 +236,24 @@ func mine(cfg mineConfig) error {
 	}
 	fmt.Printf("\nDone: %d candidates, %d compiled, %d verified, %d emitted → %s\n", len(cands), compiled, verified, emitted, cfg.Out)
 	return nil
+}
+
+// splitBasePassing runs each test on base on its own and splits them into
+// those that fail and those that already pass. A test that passes on base
+// can't show the fix happened, but it still guards against wrong fixes. With
+// a single test there is nothing to split; the combined base run decides.
+func splitBasePassing(dir string, pkgs, names []string, env map[string]string) (failing, passing []string) {
+	if len(names) < 2 {
+		return names, nil
+	}
+	for _, n := range names {
+		if ok, _ := runGoTest(dir, pkgs, []string{n}, env); ok {
+			passing = append(passing, n)
+		} else {
+			failing = append(failing, n)
+		}
+	}
+	return failing, passing
 }
 
 func writeReports(cfg mineConfig, repo string, rows []resultRow, total, mineable, compiled, verified, emitted int) error {

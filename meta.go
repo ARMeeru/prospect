@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -26,6 +27,7 @@ type Meta struct {
 	TestFiles         []string `json:"test_files"`
 	FixtureFiles      []string `json:"fixture_files,omitempty"`
 	TestNames         []string `json:"test_names"`
+	BasePassing       []string `json:"base_passing_tests,omitempty"`
 	Cluster           string   `json:"cluster,omitempty"`
 	ContainerVerified bool     `json:"container_verified"`
 	OriginVisibility  string   `json:"origin_visibility,omitempty"`
@@ -37,6 +39,18 @@ type Meta struct {
 	ChangedSymbols    []string `json:"changed_symbols,omitempty"`
 	VerifierLint      []string `json:"verifier_lint,omitempty"`
 	StagesRun         []string `json:"stages_run,omitempty"`
+}
+
+// failToPass returns the graded tests that fail on base: TestNames minus
+// BasePassing.
+func (m Meta) failToPass() []string {
+	var out []string
+	for _, n := range m.TestNames {
+		if !slices.Contains(m.BasePassing, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // loadMeta reads a task dir's meta.json. Schema-1 metadata is refused with
