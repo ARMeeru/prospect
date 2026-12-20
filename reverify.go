@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,10 +30,21 @@ import (
 //     without the support files + tests): the files ship only with the
 //     solution today, so a correct code fix can't pass a task whose graded
 //     tests need them; discard pending #29
+//   - trial/code-only errors and support-file staging errors ⇒ "infra-error":
+//     the host failed to run the task, not the task failed verification;
+//     meta.json stays untouched like build-failure
 
 var flakeRe = regexp.MustCompile(`(?i)(concurrent|waitgroup|race|mutex|goroutine|refresh|replay|serial|retry|flaky|timeout)`)
 
 var envErrRe = regexp.MustCompile(`(?i)(dial tcp|connection refused|no such host|connect: |i/o timeout)`)
+
+// The Docker-backed reverify steps sit behind function values so tests can
+// script trial results without Docker (#46 and #47 reuse this seam).
+var (
+	rvBuildImageFn = rvBuildImage
+	rvTrialFn      = rvTrial
+	rvCodeOnlyFn   = rvCodeOnlyRun
+)
 
 type rvResult struct {
 	Dir         string `json:"dir"`
@@ -40,7 +52,7 @@ type rvResult struct {
 	Trials      int    `json:"trials_run"`
 	BasePassAny bool   `json:"base_pass_any"`
 	FixFailAny  bool   `json:"fix_fail_any"`
-	Verdict     string `json:"verdict"` // container-verified | needs-compose | discard | build-failure
+	Verdict     string `json:"verdict"` // container-verified | needs-compose | discard | build-failure | infra-error
 	Witness     string `json:"failure_witness,omitempty"`
 	// SupportFiles are the non-source files the fix adds. They are present
 	// in the base run, so their absence can't pass for the bug.
@@ -112,6 +124,28 @@ func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
 		counts[r.Verdict]++
 	}
 	fmt.Printf("\nDone: %v\n", counts)
+	return reverifyOutcome(results)
+}
+
+// reverifyOutcome returns an error when every task failed the same
+// infrastructure way, so a broken host (missing mounts, SELinux denial,
+// broken image) cannot pass for a bad suite. One task judged normally
+// means the run produced a real verdict.
+func reverifyOutcome(results []rvResult) error {
+	if len(results) == 0 {
+		return nil
+	}
+	allInfra, allBuild := true, true
+	for _, r := range results {
+		allInfra = allInfra && r.Verdict == "infra-error"
+		allBuild = allBuild && r.Verdict == "build-failure"
+	}
+	if allInfra {
+		return fmt.Errorf("every task is infra-error (%d tasks)", len(results))
+	}
+	if allBuild {
+		return fmt.Errorf("every task is build-failure (%d tasks)", len(results))
+	}
 	return nil
 }
 
@@ -127,19 +161,16 @@ func reverifyOne(dir string) rvResult {
 	}
 
 	tag := sanitizeTag(name)
-	buildCtx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
-	defer cancel()
-	build := exec.CommandContext(buildCtx, "docker", "build", "--rm", "-q", "-t", tag, filepath.Join(dir, "environment"))
-	if out, err := build.CombinedOutput(); err != nil {
+	if err := rvBuildImageFn(tag, dir); err != nil {
 		res.Verdict = "build-failure"
-		res.Note += "docker build: " + firstLines(string(out), 3)
+		res.Note += err.Error()
 		return res
 	}
 	res.BuildOK = true
 
 	supportDir, support, cleanup, err := stageSupportFiles(dir)
 	if err != nil {
-		res.Verdict = "discard"
+		res.Verdict = "infra-error"
 		res.Note += "support files: " + err.Error()
 		return res
 	}
@@ -147,9 +178,9 @@ func reverifyOne(dir string) rvResult {
 	res.SupportFiles = support
 
 	for t := 1; t <= trials; t++ {
-		baseReward, fixReward, baseLog, fixLog, err := rvTrial(tag, dir, supportDir)
+		baseReward, fixReward, baseLog, fixLog, err := rvTrialFn(tag, dir, supportDir)
 		if err != nil {
-			res.Verdict = "discard"
+			res.Verdict = "infra-error"
 			res.Note += fmt.Sprintf("trial %d: %v; ", t, err)
 			return res
 		}
@@ -204,9 +235,9 @@ func reverifyOne(dir string) rvResult {
 		// Support files ship only with the solution, so the graded tests
 		// must also pass with the code change alone. One run is enough;
 		// the trials already established the base/fix direction.
-		reward, err := rvCodeOnlyRun(tag, dir, support)
+		reward, err := rvCodeOnlyFn(tag, dir, support)
 		if err != nil {
-			res.Verdict = "discard"
+			res.Verdict = "infra-error"
 			res.Note += "code-only run: " + err.Error()
 			return res
 		}
@@ -338,6 +369,17 @@ func sanitizeTag(name string) string {
 	return "prospect-rv-" + trimmed
 }
 
+// rvBuildImage builds the task's environment image.
+func rvBuildImage(tag, dir string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	build := exec.CommandContext(ctx, "docker", "build", "--rm", "-q", "-t", tag, filepath.Join(dir, "environment"))
+	if out, err := build.CombinedOutput(); err != nil {
+		return fmt.Errorf("docker build: %s", firstLines(string(out), 3))
+	}
+	return nil
+}
+
 // rvTrial runs one trial: fresh container, support files → base test →
 // solve → fix test. supportDir is "" when the fix adds no support files.
 func rvTrial(tag, dir, supportDir string) (baseReward, fixReward, baseLog, fixLog string, err error) {
@@ -462,10 +504,15 @@ func writeRVReport(root string, results []rvResult, public bool) {
 	if len(mine) == 0 {
 		return
 	}
+	counts := map[string]int{}
+	for _, r := range mine {
+		counts[r.Verdict]++
+	}
 	rj, _ := json.MarshalIndent(mine, "", "  ")
 	os.WriteFile(filepath.Join(root, "reverify.json"), rj, 0o644)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# re-verification — %s\n\n", root)
+	fmt.Fprintf(&b, "Counts: %s\n\n", formatVerdictCounts(counts))
 	b.WriteString("| verdict | task | trials | witness | note |\n|---|---|---|---|---|\n")
 	for _, r := range mine {
 		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s |\n", r.Verdict, filepath.Base(r.Dir), r.Trials, oneLine(r.Witness), oneLine(r.Note))
@@ -474,14 +521,14 @@ func writeRVReport(root string, results []rvResult, public bool) {
 
 	// backfill per-artifact metadata: container verification status,
 	// origin visibility, failure witness; retire the stale host-only flag.
+	// infra-error and build-failure say nothing about the task, so meta.json
+	// stays untouched.
 	vis := "private"
 	if public {
 		vis = "public"
 	}
-	counts := map[string]int{}
 	for _, r := range mine {
-		counts[r.Verdict]++
-		if !r.BuildOK {
+		if !r.BuildOK || r.Verdict == "infra-error" {
 			continue
 		}
 		m, err := loadMeta(r.Dir)
@@ -497,4 +544,18 @@ func writeRVReport(root string, results []rvResult, public bool) {
 		saveMeta(r.Dir, m)
 	}
 	recordStage(root, "reverify", "ok", "", counts)
+}
+
+// formatVerdictCounts renders verdict counts in a stable order for reports.
+func formatVerdictCounts(counts map[string]int) string {
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = fmt.Sprintf("%s=%d", k, counts[k])
+	}
+	return strings.Join(parts, ", ")
 }
