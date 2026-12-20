@@ -18,8 +18,11 @@ import (
 //     at n≈30)
 //   - write instruction_class into meta.json and task.toml [metadata]
 
-// sentence-level so a directive following a normal sentence still strips
-var directiveRe = regexp.MustCompile(`(?i)[^.!?]*\b(add|write|include|cover|extend|improve)\b[^.!?]*\b(test|tests|coverage|sqlmock|mock|suite)\b[^.!?]*[.!?]\s*`)
+// Punctuation inside a filename, email address or URL doesn't end a
+// sentence. A blank line separates a commit heading from its body even
+// when the heading has no final punctuation.
+var sentenceRe = regexp.MustCompile(`(?s).*?(?:[.!?]["')\]]*(?:\s+|$)|\r?\n[ \t]*\r?\n)`)
+var directiveRe = regexp.MustCompile(`(?is)\b(add|write|include|cover|extend|improve)\b.*\b(test|tests|coverage|sqlmock|mock|suite)\b`)
 
 // mechanism verbs: imperative change-language aimed at internals. Weak
 // signal on purpose — nomination only, humans classify.
@@ -27,7 +30,12 @@ var mechanismVerbRe = regexp.MustCompile(`(?i)\b(exclude|bind|suppress|strip|red
 
 // stripDirectives removes test-authoring sentences from a commit body.
 func stripDirectives(body string) string {
-	return strings.TrimSpace(directiveRe.ReplaceAllString(body, ""))
+	return strings.TrimSpace(sentenceRe.ReplaceAllStringFunc(body, func(sentence string) string {
+		if directiveRe.MatchString(sentence) {
+			return ""
+		}
+		return sentence
+	}))
 }
 
 // changedSymbols extracts Go function/method names appearing in the fix
