@@ -53,12 +53,19 @@ func stripDirectives(body string) string {
 	return strings.TrimSpace(out.String())
 }
 
-// changedLines returns the post-fix line numbers of the lines a diff adds or
+type changedLine struct {
+	line    int
+	removed bool
+}
+
+// changedLines returns the post-fix line positions of the lines a diff adds or
 // removes. Context lines are skipped: a hunk header names the nearest function
 // declared before the hunk, and a hunk carries three context lines before the
-// change, so neither can name the symbol the change is in (issue #12).
-func changedLines(diff string) []int {
-	var lines []int
+// change, so neither can name the symbol the change is in (issue #12). A
+// removal points at the next surviving line; the enclosingFunction check uses
+// the surviving lines on both sides of it.
+func changedLines(diff string) []changedLine {
+	var lines []changedLine
 	hunkRe := regexp.MustCompile(`^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@`)
 	inHunk := false
 	newLine := 0
@@ -81,10 +88,10 @@ func changedLines(diff string) []int {
 		}
 		switch line[0] {
 		case '+':
-			lines = append(lines, newLine)
+			lines = append(lines, changedLine{line: newLine})
 			newLine++
 		case '-':
-			lines = append(lines, newLine)
+			lines = append(lines, changedLine{line: newLine, removed: true})
 		case ' ', '\\':
 			newLine++
 		default:
@@ -95,25 +102,49 @@ func changedLines(diff string) []int {
 }
 
 // enclosingSymbols returns the names of the top-level functions and methods
-// whose bodies cover one of the given post-fix line ranges.
-func enclosingSymbols(src string, lines []int) []string {
+// that cover the changed lines. An added line counts when it is inside a
+// function. A removed line counts only when the surviving lines on both sides
+// are inside the same function, so deleting a top-level declaration or a
+// whole function does not borrow the neighbouring function's name.
+func enclosingSymbols(src string, changes []changedLine) []string {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "src.go", src, 0)
 	if err != nil {
 		return nil
 	}
-	var names []string
+	type fnRange struct {
+		name       string
+		start, end int
+	}
+	var fns []fnRange
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Body == nil {
 			continue
 		}
-		start := fset.Position(fn.Pos()).Line
-		end := fset.Position(fn.End()).Line
-		for _, ln := range lines {
-			if start <= ln && ln <= end {
-				names = append(names, fn.Name.Name)
-				break
+		if len(fn.Name.Name) <= 3 {
+			continue
+		}
+		fns = append(fns, fnRange{
+			name:  fn.Name.Name,
+			start: fset.Position(fn.Pos()).Line,
+			end:   fset.Position(fn.End()).Line,
+		})
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, c := range changes {
+		for _, fn := range fns {
+			hit := false
+			if c.removed {
+				hit = fn.start <= c.line-1 && c.line-1 <= fn.end &&
+					fn.start <= c.line && c.line <= fn.end
+			} else {
+				hit = fn.start <= c.line && c.line <= fn.end
+			}
+			if hit && !seen[fn.name] {
+				seen[fn.name] = true
+				names = append(names, fn.name)
 			}
 		}
 	}
@@ -124,22 +155,22 @@ func enclosingSymbols(src string, lines []int) []string {
 // lines the fix commit changes in each non-test source file. Symbols come from
 // go/parser on the post-fix file, so a change that directly follows another
 // function's definition names the function it is in (issue #12).
-func changedSymbols(repo, fixSha string, srcFiles []string) []string {
+func changedSymbols(repo, fixSha string, srcFiles []string) ([]string, error) {
 	seen := map[string]bool{}
 	for _, f := range srcFiles {
 		diff, err := git(repo, "show", fixSha, "--", f)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		lines := changedLines(diff)
-		if len(lines) == 0 {
+		changes := changedLines(diff)
+		if len(changes) == 0 {
 			continue
 		}
 		src, err := git(repo, "show", fixSha+":"+f)
 		if err != nil {
 			continue
 		}
-		for _, name := range enclosingSymbols(src, lines) {
+		for _, name := range enclosingSymbols(src, changes) {
 			seen[name] = true
 		}
 	}
@@ -148,7 +179,7 @@ func changedSymbols(repo, fixSha string, srcFiles []string) []string {
 		syms = append(syms, s)
 	}
 	sort.Strings(syms)
-	return syms
+	return syms, nil
 }
 
 func runDeleak(root, repo, repoName string) error {

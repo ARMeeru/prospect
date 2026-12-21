@@ -1,41 +1,39 @@
 package main
 
 import (
-	"os"
 	"os/exec"
-	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func gitCommit(t *testing.T, dir, msg string) string {
+func headSha(t *testing.T, r *testRepo) string {
 	t.Helper()
-	for _, args := range [][]string{
-		{"add", "-A"},
-		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg},
-	} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
 	cmd := exec.Command("git", "rev-parse", "HEAD")
-	cmd.Dir = dir
+	cmd.Dir = r.root
+	cmd.Env = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null"}
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("rev-parse: %v", err)
+		t.Fatalf("git rev-parse: %v", err)
 	}
-	return string(out[:len(out)-1])
+	return strings.TrimSpace(string(out))
 }
 
-// A change on the line that declares a function must name that function, not
-// the one declared before it, as git's hunk header does (issue #12).
-func TestChangedSymbolsUsesEnclosingDecl(t *testing.T) {
-	dir := t.TempDir()
-	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, out)
+func changedSymbolsFor(t *testing.T, base, fixed string) []string {
+	t.Helper()
+	r := newTestRepo(t, "changed-symbols")
+	r.write("a.go", base)
+	r.commit("2026-01-01T00:00:00Z", "base")
+	r.write("a.go", fixed)
+	r.commit("2026-01-02T00:00:00Z", "fix")
+	syms, err := changedSymbols(r.root, headSha(t, r), []string{"a.go"})
+	if err != nil {
+		t.Fatalf("changedSymbols: %v", err)
 	}
-	src := `package a
+	return syms
+}
+
+func TestChangedSymbolsUsesEnclosingDecl(t *testing.T) {
+	base := `package a
 
 func first() {}
 
@@ -45,12 +43,7 @@ func second() int {
 
 var counter = 0
 `
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitCommit(t, dir, "base")
-
-	changed := `package a
+	fixed := `package a
 
 func first() {}
 
@@ -60,19 +53,149 @@ func second() int64 {
 
 var counter = 5
 `
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(changed), 0o644); err != nil {
-		t.Fatal(err)
+	got := changedSymbolsFor(t, base, fixed)
+	want := []string{"second"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("changedSymbols = %v, want %v", got, want)
 	}
-	fixSha := gitCommit(t, dir, "fix")
+}
 
-	got := changedSymbols(dir, fixSha, []string{"a.go"})
-	want := map[string]bool{"second": true}
-	for _, name := range got {
-		if !want[name] {
-			t.Fatalf("changedSymbols = %v, the change of `var counter` after `func first` named %q; want only [second]", got, name)
-		}
+func TestChangedSymbolsChangeCases(t *testing.T) {
+	cases := []struct {
+		name, base, fixed string
+		want              string
+	}{
+		{
+			name: "change inside function body only",
+			base: `package a
+
+func first() {}
+
+func second() int {
+	return 1
+}
+`,
+			fixed: `package a
+
+func first() {}
+
+func second() int {
+	return 2
+}
+`,
+			want: "second",
+		},
+		{
+			name: "deletion inside a function",
+			base: `package a
+
+func second() int {
+	x := 1
+	return x
+}
+`,
+			fixed: `package a
+
+func second() int {
+	return 1
+}
+`,
+			want: "second",
+		},
+		{
+			name: "deletion of top-level var before function",
+			base: `package a
+
+var obsolete = 1
+
+func keep() {
+	return
+}
+`,
+			fixed: `package a
+
+
+func keep() {
+	return
+}
+`,
+			want: "",
+		},
+		{
+			name: "deleted whole function between functions",
+			base: `package a
+
+func first() {}
+
+func removed() {
+	_ = 2
+}
+
+func third() {}
+`,
+			fixed: `package a
+
+func first() {}
+
+func third() {}
+`,
+			want: "",
+		},
+		{
+			name: "hunk that does not start at line 1",
+			base: `package a
+
+const alpha = 1
+
+const beta = 2
+
+const gamma = 3
+
+func second() int {
+	return 1
+}
+`,
+			fixed: `package a
+
+const alpha = 1
+
+const beta = 2
+
+const gamma = 3
+
+func second() int {
+	return 2
+}
+`,
+			want: "second",
+		},
+		{
+			name: "short function name keeps the length filter",
+			base: `package a
+
+func fn() int {
+	return 1
+}
+`,
+			fixed: `package a
+
+func fn() int {
+	return 2
+}
+`,
+			want: "",
+		},
 	}
-	if len(got) != 1 {
-		t.Fatalf("changedSymbols = %v, want [second]", got)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := changedSymbolsFor(t, c.base, c.fixed)
+			var want []string
+			if c.want != "" {
+				want = []string{c.want}
+			}
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Fatalf("changedSymbols = %v, want %v", got, want)
+			}
+		})
 	}
 }
