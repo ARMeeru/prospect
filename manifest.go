@@ -35,18 +35,16 @@ type suiteManifest struct {
 	Totals   map[string]int    `json:"totals,omitempty"`
 }
 
-// checkSuiteRoot refuses a suite with symlinks among its top-level entries,
-// where stages write suite.json and their reports: a link would send the write
-// outside the suite. It is enough for mine and build, because mine deletes a
-// task directory before writing it.
+// mine replaces each task directory, so only the top-level entries need
+// checking before it writes suite.json and the reports.
 func checkSuiteRoot(root string) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if e.Type()&os.ModeSymlink != 0 {
-			return symlinkError(filepath.Join(root, e.Name()))
+		if err := checkSuiteEntry(filepath.Join(root, e.Name()), e); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -73,8 +71,8 @@ func checkSuite(root string) error {
 			if err != nil {
 				return err
 			}
-			if d.Type()&os.ModeSymlink != 0 {
-				return symlinkError(p)
+			if err := checkSuiteEntry(p, d); err != nil {
+				return err
 			}
 			if p == repo && d.IsDir() {
 				return filepath.SkipDir
@@ -88,8 +86,15 @@ func checkSuite(root string) error {
 	return nil
 }
 
-func symlinkError(path string) error {
-	return fmt.Errorf("%s is a symlink, refusing to use this suite", path)
+func checkSuiteEntry(path string, entry os.DirEntry) error {
+	switch {
+	case entry.IsDir(), entry.Type().IsRegular():
+		return nil
+	case entry.Type()&os.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symlink, refusing to use this suite", path)
+	default:
+		return fmt.Errorf("%s: expected a regular file or directory", path)
+	}
 }
 
 // isTaskDir reports whether dir holds a task: stages act on directories with

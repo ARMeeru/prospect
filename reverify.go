@@ -529,6 +529,7 @@ func rvContainer(tag, dir, supportDir, script string) (string, error) {
 // task use.
 func rvRunArgs(name, tag, dir, logsDir, supportDir, script string) []string {
 	args := []string{"run", "--rm", "--name", name,
+		"--security-opt=no-new-privileges", "--cap-drop=ALL",
 		"-v", filepath.Join(dir, "tests") + ":/tests:ro",
 		"-v", filepath.Join(dir, "solution") + ":/solution:ro",
 		"-v", logsDir + ":/logs"}

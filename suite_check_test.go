@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,23 @@ import (
 )
 
 const testSHA = "0123456789abcdef0123456789abcdef01234567"
+
+func TestSuiteRequiresOrdinaryEntries(t *testing.T) {
+	t.Chdir(t.TempDir())
+	task := writeRVTask(t, ".", "task-a", &Meta{Schema: metaSchema})
+	for _, path := range []string{"report.sock", filepath.Join(task, "worker.sock")} {
+		t.Run(path, func(t *testing.T) {
+			listener, err := net.Listen("unix", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			if err := runDedup("."); err == nil || !strings.Contains(err.Error(), path) {
+				t.Errorf("dedup with socket %s: got %v, want refusal naming the entry", path, err)
+			}
+		})
+	}
+}
 
 // TestDeleakRefusesOptionAsCommitID covers a meta.json whose fix is a git
 // option: git show would run with --output and overwrite the named file.
