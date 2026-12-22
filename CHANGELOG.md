@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.1.2](https://github.com/ARMeeru/prospect/compare/v0.1.1...v0.1.2) - 2026-12-22
+
+### Security
+- fix: refuse suites that can reach files outside them by @ARMeeru in https://github.com/ARMeeru/prospect/pull/58
+### Bug fixes
+- fix(mine): record added tests that already pass on base by @ARMeeru in https://github.com/ARMeeru/prospect/pull/36
+- fix(emit): drop trailers and template headings from instructions by @ARMeeru in https://github.com/ARMeeru/prospect/pull/37
+- fix(reverify): mark host failures as infra-error by @ARMeeru in https://github.com/ARMeeru/prospect/pull/51
+- fix(reverify): run the full trial budget and add a flaky verdict by @ARMeeru in https://github.com/ARMeeru/prospect/pull/52
+- fix(deleak): keep test directives within sentence boundaries by @rajvveer in https://github.com/ARMeeru/prospect/pull/53
+- fix(reverify): require a witness for every fail-to-pass test on every trial by @ARMeeru in https://github.com/ARMeeru/prospect/pull/56
+### Documentation
+- docs(datasheets): record the 2026-12-18 echo rebuild and re-audit by @ARMeeru in https://github.com/ARMeeru/prospect/pull/43
+- docs(contributing): stop saying unsigned PRs can be squashed by @ARMeeru in https://github.com/ARMeeru/prospect/pull/55
+
 ## [v0.1.1](https://github.com/ARMeeru/prospect/compare/v0.1.0...v0.1.1) - 2026-12-19
 
 ### Security
