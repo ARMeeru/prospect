@@ -82,7 +82,7 @@ AI-written code is welcome, as long as you have run the tests yourself and can e
 
 PR titles follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for example `fix(reverify): remove the trial container on timeout`. The title becomes the commit message on `main` when I squash.
 
-`main` only accepts signed commits. Sign your commits, or I squash the PR, which GitHub signs for you. An unsigned PR isn't blocked. `git commit --signoff` adds a `Signed-off-by` line and does not sign anything.
+`main` only accepts signed commits, and GitHub won't merge a PR that contains unsigned ones, even as a squash. Please sign your commits. If you can't, say so in the PR and I'll sign them on your branch. `git commit --signoff` adds a `Signed-off-by` line and does not sign anything.
 
 To sign with an SSH key you already use for GitHub:
 
