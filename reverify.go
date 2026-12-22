@@ -212,27 +212,20 @@ func reverifyOne(dir string) rvResult {
 			res.Note += fmt.Sprintf("base passed on trial %d; ", t)
 			return res
 		}
-		if len(required) == 0 {
-			// no fail-to-pass test whose failure can witness the bug.
-			if envErrRe.MatchString(baseLog) {
-				res.Verdict = "needs-compose"
-				res.Note += "base fails with service-connection error (no assertion witness)"
-			} else {
-				res.Verdict = "discard"
-				res.Note += "base fails without failure witness (no fail-to-pass tests)"
-			}
-			return res
-		}
 		witness, missing := failureWitness(baseLog, required)
-		if len(missing) > 0 {
+		if len(required) == 0 || len(missing) > 0 {
 			// reward 0 without an assertion-level failure for every fail-to-pass
 			// test: build error, module fetch, panic, or an exit without --- FAIL.
+			reason := "no fail-to-pass tests"
+			if len(required) > 0 {
+				reason = "missing witness for " + strings.Join(missing, ", ")
+			}
 			if envErrRe.MatchString(baseLog) {
 				res.Verdict = "needs-compose"
-				res.Note += fmt.Sprintf("base fails with service-connection error (no assertion witness for %s)", strings.Join(missing, ", "))
+				res.Note += fmt.Sprintf("base fails with service-connection error (no assertion witness: %s)", reason)
 			} else {
 				res.Verdict = "discard"
-				res.Note += fmt.Sprintf("base fails without failure witness for %s", strings.Join(missing, ", "))
+				res.Note += fmt.Sprintf("base fails without failure witness (%s)", reason)
 			}
 			return res
 		}
@@ -311,17 +304,13 @@ func failureWitness(baseLog string, testNames []string) (string, []string) {
 		}
 	}
 	var lines, missing []string
-	seen := map[string]bool{}
 	for _, n := range testNames {
 		line, ok := matched[n]
 		if !ok {
 			missing = append(missing, n)
 			continue
 		}
-		if !seen[line] {
-			seen[line] = true
-			lines = append(lines, line)
-		}
+		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n"), missing
 }
@@ -438,6 +427,7 @@ func rvTrial(tag, dir, supportDir string) (baseReward, fixReward, baseLog, fixLo
 	script := `if [ -d /support ]; then cp -r /support/. /app/; fi
 /tests/test.sh >/tmp/base.log 2>&1
 BR=$(cat /logs/verifier/reward.txt 2>/dev/null)
+[ -f /tmp/verify.log ] && cp /tmp/verify.log /tmp/base.log
 /solution/solve.sh >/dev/null 2>&1
 rm -f /logs/verifier/reward.txt
 /tests/test.sh >/tmp/fix.log 2>&1

@@ -69,6 +69,12 @@ func TestFailureWitness(t *testing.T) {
 			want:        aLine,
 			wantMissing: []string{b},
 		},
+		{
+			note:        "longer test name is not a subtest",
+			log:         "--- FAIL: TestAB (0.00s)\nFAIL",
+			names:       []string{"TestA"},
+			wantMissing: []string{"TestA"},
+		},
 	}
 	for _, c := range cases {
 		got, missing := failureWitness(c.log, c.names)
