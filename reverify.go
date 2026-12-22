@@ -27,7 +27,11 @@ import (
 //     observable); base passing on a later trial ⇒ flaky
 //   - fix failing on every trial ⇒ discard; a mix of fix passes and failures
 //     ⇒ flaky; flaky is not container-verified
-//   - trials stop early once the outcome is decided
+//   - base must show a `--- FAIL` line for every fail-to-pass test
+//     (test_names minus base_passing_tests) on every trial; a base-passing
+//     test never counts as a witness, and no fail-to-pass tests means discard
+//   - trials run the full budget unless a base pass, a missing witness, a
+//     connection error before any fix pass, or an infra error stops early
 //   - both-directions-fail with connection errors ⇒ bucket "needs-compose",
 //     not discard: the instance is recoverable, its services are missing
 //   - a task with support files also needs one code-only pass (solution
@@ -181,6 +185,7 @@ func reverifyOne(dir string) rvResult {
 	defer cleanup()
 	res.SupportFiles = support
 
+	required := meta.failToPass()
 	fixPassAny := false
 	for t := 1; t <= trials; t++ {
 		baseReward, fixReward, baseLog, fixLog, err := rvTrialFn(tag, dir, supportDir)
@@ -207,20 +212,25 @@ func reverifyOne(dir string) rvResult {
 			res.Note += fmt.Sprintf("base passed on trial %d; ", t)
 			return res
 		}
-		if t == 1 && res.Witness == "" {
-			res.Witness = failureWitness(baseLog, meta.TestNames)
-			if res.Witness == "" {
-				// reward 0 without an assertion-level failure: build error,
-				// module fetch, panic — not the target bug misbehaving.
-				if envErrRe.MatchString(baseLog) {
-					res.Verdict = "needs-compose"
-					res.Note += "base fails with service-connection error (no assertion witness)"
-				} else {
-					res.Verdict = "discard"
-					res.Note += "base fails without failure witness (build/env, not the bug)"
-				}
-				return res
+		witness, missing := failureWitness(baseLog, required)
+		if len(required) == 0 || len(missing) > 0 {
+			// reward 0 without an assertion-level failure for every fail-to-pass
+			// test: build error, module fetch, panic, or an exit without --- FAIL.
+			reason := "no fail-to-pass tests"
+			if len(required) > 0 {
+				reason = "missing witness for " + strings.Join(missing, ", ")
 			}
+			if envErrRe.MatchString(baseLog) {
+				res.Verdict = "needs-compose"
+				res.Note += fmt.Sprintf("base fails with service-connection error (no assertion witness: %s)", reason)
+			} else {
+				res.Verdict = "discard"
+				res.Note += fmt.Sprintf("base fails without failure witness (%s)", reason)
+			}
+			return res
+		}
+		if res.Witness == "" {
+			res.Witness = witness
 		}
 		if !fixPass {
 			// retry within the trial budget to separate flake from hard fail;
@@ -268,10 +278,12 @@ func reverifyOne(dir string) rvResult {
 }
 
 // failureWitness asserts the base-direction failure is assertion-level
-// ("--- FAIL: <expected test>") rather than a build/env failure. Returns the
-// matching witness line, or "" if none. Note: Go appends a duration suffix
-// ("--- FAIL: TestX (0.01s)"), so compare on the test name only.
-func failureWitness(baseLog string, testNames []string) string {
+// ("--- FAIL: <expected test>") for every required test name. It returns the
+// matching witness lines joined in name order and the names with no matching
+// line. Note: Go appends a duration suffix ("--- FAIL: TestX (0.01s)"), so
+// compare on the test name only.
+func failureWitness(baseLog string, testNames []string) (string, []string) {
+	matched := map[string]string{}
 	for _, line := range strings.Split(baseLog, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "--- FAIL: ") {
@@ -283,12 +295,24 @@ func failureWitness(baseLog string, testNames []string) string {
 			name = rest[:i]
 		}
 		for _, n := range testNames {
+			if _, ok := matched[n]; ok {
+				continue
+			}
 			if name == n || strings.HasPrefix(name, n+"/") {
-				return line
+				matched[n] = line
 			}
 		}
 	}
-	return ""
+	var lines, missing []string
+	for _, n := range testNames {
+		line, ok := matched[n]
+		if !ok {
+			missing = append(missing, n)
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"), missing
 }
 
 // stageSupportFiles copies the files the fix adds that aren't Go source or
@@ -403,6 +427,7 @@ func rvTrial(tag, dir, supportDir string) (baseReward, fixReward, baseLog, fixLo
 	script := `if [ -d /support ]; then cp -r /support/. /app/; fi
 /tests/test.sh >/tmp/base.log 2>&1
 BR=$(cat /logs/verifier/reward.txt 2>/dev/null)
+[ -f /tmp/verify.log ] && cp /tmp/verify.log /tmp/base.log
 /solution/solve.sh >/dev/null 2>&1
 rm -f /logs/verifier/reward.txt
 /tests/test.sh >/tmp/fix.log 2>&1
