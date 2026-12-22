@@ -76,6 +76,9 @@ func trimBody(s string, n int) string {
 }
 
 func runIssues(root string) error {
+	if err := checkSuite(root); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err

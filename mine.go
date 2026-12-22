@@ -115,6 +115,9 @@ func mine(cfg mineConfig) error {
 	}
 
 	os.MkdirAll(cfg.Out, 0o755)
+	if err := checkSuiteRoot(cfg.Out); err != nil {
+		return err
+	}
 	mf, err := loadManifest(cfg.Out)
 	if err != nil {
 		return err

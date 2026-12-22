@@ -12,6 +12,9 @@ import (
 // verifying the same behavior through the same tests measure one thing, so
 // effective-N (cluster count) is the statistically honest suite size.
 func runDedup(root string) error {
+	if err := checkSuite(root); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err

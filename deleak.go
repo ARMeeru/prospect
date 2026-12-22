@@ -82,6 +82,9 @@ func changedSymbols(repo, fixSha string, srcFiles []string) []string {
 }
 
 func runDeleak(root, repo, repoName string) error {
+	if err := checkSuite(root); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err

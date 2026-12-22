@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -32,6 +33,74 @@ type suiteManifest struct {
 	Env      map[string]string `json:"env,omitempty"`
 	Stages   []stageRecord     `json:"stages"`
 	Totals   map[string]int    `json:"totals,omitempty"`
+}
+
+// checkSuiteRoot refuses a suite with symlinks among its top-level entries,
+// where stages write suite.json and their reports: a link would send the write
+// outside the suite. It is enough for mine and build, because mine deletes a
+// task directory before writing it.
+func checkSuiteRoot(root string) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Type()&os.ModeSymlink != 0 {
+			return symlinkError(filepath.Join(root, e.Name()))
+		}
+	}
+	return nil
+}
+
+// checkSuite also refuses symlinks inside task directories, which the later
+// stages rewrite and mount into containers. Only the source tree under
+// environment/repo may contain links: no stage follows them.
+func checkSuite(root string) error {
+	if err := checkSuiteRoot(root); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		dir := filepath.Join(root, e.Name())
+		if !e.IsDir() || !isTaskDir(dir) {
+			continue
+		}
+		repo := filepath.Join(dir, "environment", "repo")
+		err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				return symlinkError(p)
+			}
+			if p == repo && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func symlinkError(path string) error {
+	return fmt.Errorf("%s is a symlink, refusing to use this suite", path)
+}
+
+// isTaskDir reports whether dir holds a task: stages act on directories with
+// a meta.json or a task.toml and ignore the rest.
+func isTaskDir(dir string) bool {
+	for _, f := range []string{"meta.json", "task.toml"} {
+		if _, err := os.Lstat(filepath.Join(dir, f)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // loadManifest reads suite.json under root; (nil, nil) when absent.

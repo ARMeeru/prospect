@@ -14,6 +14,9 @@ import (
 // (every emitted instance was host-verified by construction;
 // container_verified is the meaningful flag after re-verification).
 func runMigrate(root string) error {
+	if err := checkSuite(root); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err
