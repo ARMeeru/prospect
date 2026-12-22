@@ -98,6 +98,114 @@ func TestReverifyBasePassingFailNeverCountsAsWitness(t *testing.T) {
 	}
 }
 
+func TestReverifyNoFailToPassTestsDiscards(t *testing.T) {
+	cases := []struct {
+		note string
+		meta *Meta
+	}{
+		{note: "meta-less task", meta: nil},
+		{
+			note: "all tests base passing",
+			meta: &Meta{
+				Schema:      metaSchema,
+				TestNames:   []string{"TestB"},
+				BasePassing: []string{"TestB"},
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.note, func(t *testing.T) {
+			root := t.TempDir()
+			dir := writeRVTask(t, root, "task-a", c.meta)
+			calls := 0
+			trial := witnessTrial("# github.com/x/y [build failed]\nFAIL\n")
+			installRVStub(t, rvStub{
+				build: func(tag, dir string) error { return nil },
+				trial: scriptedTrials([]scriptedTrialResult{
+					trial,
+					trial,
+					trial,
+				}, &calls),
+				codeOnly: unexpectedCodeOnly(t),
+			})
+			r := reverifyOne(dir)
+			if r.Verdict != "discard" {
+				t.Fatalf("verdict = %q, want discard (note: %s)", r.Verdict, r.Note)
+			}
+			if r.Witness != "" {
+				t.Errorf("witness = %q, want empty", r.Witness)
+			}
+			if r.Trials != 1 || calls != 1 {
+				t.Errorf("trials_run = %d, calls = %d, want 1", r.Trials, calls)
+			}
+		})
+	}
+}
+
+func TestReverifyBaseConnectionErrorNeedsCompose(t *testing.T) {
+	root := t.TempDir()
+	dir := writeRVTask(t, root, "task-a", &Meta{
+		Schema:    metaSchema,
+		TestNames: []string{"TestA"},
+	})
+	calls := 0
+	trial := scriptedTrialResult{
+		base:    "0",
+		fix:     "1",
+		baseLog: "dial tcp 127.0.0.1:5432: connect: connection refused\n",
+	}
+	installRVStub(t, rvStub{
+		build: func(tag, dir string) error { return nil },
+		trial: scriptedTrials([]scriptedTrialResult{
+			trial,
+		}, &calls),
+		codeOnly: unexpectedCodeOnly(t),
+	})
+	r := reverifyOne(dir)
+	if r.Verdict != "needs-compose" {
+		t.Fatalf("verdict = %q, want needs-compose (note: %s)", r.Verdict, r.Note)
+	}
+	if !strings.Contains(r.Note, "TestA") {
+		t.Errorf("note = %q, want it to name TestA", r.Note)
+	}
+	if r.Trials != 1 || calls != 1 {
+		t.Errorf("trials_run = %d, calls = %d, want 1", r.Trials, calls)
+	}
+}
+
+func TestReverifyLateBaseConnectionErrorNeedsCompose(t *testing.T) {
+	root := t.TempDir()
+	dir := writeRVTask(t, root, "task-a", &Meta{
+		Schema:    metaSchema,
+		TestNames: []string{"TestA"},
+	})
+	calls := 0
+	pass := witnessTrial("--- FAIL: TestA (0.00s)\n")
+	installRVStub(t, rvStub{
+		build: func(tag, dir string) error { return nil },
+		trial: scriptedTrials([]scriptedTrialResult{
+			pass,
+			{
+				base:    "0",
+				fix:     "1",
+				baseLog: "dial tcp 127.0.0.1:5432: connect: connection refused\n",
+			},
+			pass,
+		}, &calls),
+		codeOnly: unexpectedCodeOnly(t),
+	})
+	r := reverifyOne(dir)
+	if r.Verdict != "needs-compose" {
+		t.Fatalf("verdict = %q, want needs-compose (note: %s)", r.Verdict, r.Note)
+	}
+	if !strings.Contains(r.Note, "TestA") {
+		t.Errorf("note = %q, want it to name TestA", r.Note)
+	}
+	if r.Trials != 2 || calls != 2 {
+		t.Errorf("trials_run = %d, calls = %d, want 2", r.Trials, calls)
+	}
+}
+
 func TestReverifyWitnessRequiredOnEveryTrial(t *testing.T) {
 	root := t.TempDir()
 	dir := writeRVTask(t, root, "task-a", &Meta{

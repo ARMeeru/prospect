@@ -29,7 +29,7 @@ import (
 //     ⇒ flaky; flaky is not container-verified
 //   - base must show a `--- FAIL` line for every fail-to-pass test
 //     (test_names minus base_passing_tests) on every trial; a base-passing
-//     test never counts as a witness
+//     test never counts as a witness, and no fail-to-pass tests means discard
 //   - trials run the full budget unless a base pass, a missing witness, a
 //     connection error before any fix pass, or an infra error stops early
 //   - both-directions-fail with connection errors ⇒ bucket "needs-compose",
@@ -210,6 +210,17 @@ func reverifyOne(dir string) rvResult {
 			}
 			res.Verdict = "flaky"
 			res.Note += fmt.Sprintf("base passed on trial %d; ", t)
+			return res
+		}
+		if len(required) == 0 {
+			// no fail-to-pass test whose failure can witness the bug.
+			if envErrRe.MatchString(baseLog) {
+				res.Verdict = "needs-compose"
+				res.Note += "base fails with service-connection error (no assertion witness)"
+			} else {
+				res.Verdict = "discard"
+				res.Note += "base fails without failure witness (no fail-to-pass tests)"
+			}
 			return res
 		}
 		witness, missing := failureWitness(baseLog, required)
