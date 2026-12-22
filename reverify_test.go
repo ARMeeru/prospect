@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -8,44 +9,74 @@ import (
 // The witness matcher once discarded 25 valid instances because Go appends a
 // duration suffix to --- FAIL lines. These cases are the fixture for that bug.
 func TestFailureWitness(t *testing.T) {
-	names := []string{"TestCalculateDistance_UnitsAgree", "TestConvertDistance_RoundTripsThroughMiles"}
+	a := "TestCalculateDistance_UnitsAgree"
+	b := "TestConvertDistance_RoundTripsThroughMiles"
+	aLine := "--- FAIL: " + a + " (0.01s)"
+	bLine := "--- FAIL: " + b + " (0.00s)"
 	cases := []struct {
-		note, log, want string
+		note        string
+		log         string
+		names       []string
+		want        string
+		wantMissing []string
 	}{
 		{
-			note: "top-level fail with duration suffix",
-			log:  "--- FAIL: TestCalculateDistance_UnitsAgree (0.01s)\nFAIL",
-			want: "--- FAIL: TestCalculateDistance_UnitsAgree (0.01s)",
+			note:  "top-level fail with duration suffix",
+			log:   aLine + "\nFAIL",
+			names: []string{a},
+			want:  aLine,
 		},
 		{
-			note: "subtest fail of an expected test",
-			log:  "--- FAIL: TestCalculateDistance_UnitsAgree/sub (0.00s)\nFAIL",
-			want: "--- FAIL: TestCalculateDistance_UnitsAgree/sub (0.00s)",
+			note:  "subtest fail of an expected test",
+			log:   "--- FAIL: " + a + "/sub (0.00s)\nFAIL",
+			names: []string{a},
+			want:  "--- FAIL: " + a + "/sub (0.00s)",
 		},
 		{
-			note: "rapid-style multi-line failure",
-			log:  "--- FAIL: TestConvertDistance_RoundTripsThroughMiles (0.00s)\n    x.go:10: disagreement\nFAIL",
-			want: "--- FAIL: TestConvertDistance_RoundTripsThroughMiles (0.00s)",
+			note:  "rapid-style multi-line failure",
+			log:   bLine + "\n    x.go:10: disagreement\nFAIL",
+			names: []string{b},
+			want:  bLine,
 		},
 		{
-			note: "other test failed — not a witness for ours",
-			log:  "--- FAIL: TestSomethingElse (0.01s)\nFAIL",
-			want: "",
+			note:        "other test failed — not a witness for ours",
+			log:         "--- FAIL: TestSomethingElse (0.01s)\nFAIL",
+			names:       []string{a},
+			wantMissing: []string{a},
 		},
 		{
-			note: "build failure has no assertion witness",
-			log:  "# github.com/x/y [build failed]\nFAIL",
-			want: "",
+			note:        "build failure has no assertion witness",
+			log:         "# github.com/x/y [build failed]\nFAIL",
+			names:       []string{a, b},
+			wantMissing: []string{a, b},
 		},
 		{
-			note: "empty log",
-			log:  "",
-			want: "",
+			note:        "empty log",
+			log:         "",
+			names:       []string{a},
+			wantMissing: []string{a},
+		},
+		{
+			note:  "all required tests present",
+			log:   bLine + "\n" + aLine + "\nFAIL",
+			names: []string{a, b},
+			want:  aLine + "\n" + bLine,
+		},
+		{
+			note:        "one of two missing",
+			log:         aLine + "\nFAIL",
+			names:       []string{a, b},
+			want:        aLine,
+			wantMissing: []string{b},
 		},
 	}
 	for _, c := range cases {
-		if got := failureWitness(c.log, names); got != c.want {
-			t.Errorf("%s: got %q, want %q", c.note, got, c.want)
+		got, missing := failureWitness(c.log, c.names)
+		if got != c.want {
+			t.Errorf("%s: witness = %q, want %q", c.note, got, c.want)
+		}
+		if !slices.Equal(missing, c.wantMissing) {
+			t.Errorf("%s: missing = %v, want %v", c.note, missing, c.wantMissing)
 		}
 	}
 }
