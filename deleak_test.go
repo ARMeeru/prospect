@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -36,6 +38,76 @@ func TestStripDirectives(t *testing.T) {
 		}
 		if c.wantAbsent != "" && strings.Contains(got, c.wantAbsent) {
 			t.Errorf("%s: output should not contain %q (got %q)", c.note, c.wantAbsent, got)
+		}
+	}
+}
+
+func TestStripDirectivesEcho(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join("testdata", "instructions", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+
+	// In #2599, "add" in the title and "test" in the next paragraph
+	// are not a directive. Keep the email address and both paragraphs.
+	raw := read("echo-pr2599.txt")
+	for _, body := range []string{raw, cleanCommitBody(raw, instructionBodyLimit)} {
+		if got := stripDirectives(body); got != body {
+			t.Errorf("pr2599: changed unrelated text:\n%s", got)
+		}
+	}
+
+	// The final sentence in #3023 runs past perf_bench_test.go and
+	// httptest.NewRequest to the end of the benchmark paragraph.
+	body := cleanCommitBody(read("echo-pr3023.txt"), instructionBodyLimit)
+	before, _, found := strings.Cut(body, "Also add a general ServeHTTP/JSON benchmark suite")
+	if !found {
+		t.Fatal("pr3023: missing benchmark directive")
+	}
+	if got, want := stripDirectives(body), before+"…"; got != want {
+		t.Errorf("pr3023: got %q, want %q", got, want)
+	}
+}
+
+func TestStripDirectivesBoundaries(t *testing.T) {
+	for _, in := range []string{
+		"Keep this. Add coverage for app.config.go. Keep that.",
+		"Keep this. Write tests for dev.team@example.org! Keep that.",
+		"Keep this. Include https://example.org/a.b?q=1 in the test suite? Keep that.",
+		"Keep this. Extend the\ncoverage in app_test.go. Add tests. Keep that.",
+	} {
+		if got, want := stripDirectives(in), "Keep this. Keep that."; got != want {
+			t.Errorf("stripDirectives(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestStripDirectivesListAndParagraphBoundaries(t *testing.T) {
+	for _, in := range []string{
+		"* Add tests for issue #1739\n* Handle special trailing slash case only for a matching prefix.",
+		"Add support for streaming\n  - The existing tests pass.",
+		"Extend the API\r\n+ Keep the test helper.",
+		"Add tests for the parser\n\nKeep this paragraph.",
+		"Add a switch\n \t \nThe test server starts automatically.",
+	} {
+		if got := stripDirectives(in); got != in {
+			t.Errorf("stripDirectives(%q) = %q, want unchanged", in, got)
+		}
+	}
+}
+
+func TestStripDirectivesClosingPunctuation(t *testing.T) {
+	for _, in := range []string{
+		`Keep this. "Add tests." Keep that.`,
+		"Keep this. (Write tests!) Keep that.",
+		"Keep this. [Include coverage?] Keep that.",
+	} {
+		if got, want := stripDirectives(in), "Keep this. Keep that."; got != want {
+			t.Errorf("stripDirectives(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
