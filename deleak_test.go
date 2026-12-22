@@ -86,6 +86,32 @@ func TestStripDirectivesBoundaries(t *testing.T) {
 	}
 }
 
+func TestStripDirectivesListAndParagraphBoundaries(t *testing.T) {
+	for _, in := range []string{
+		"* Add tests for issue #1739\n* Handle special trailing slash case only for a matching prefix.",
+		"Add support for streaming\n  - The existing tests pass.",
+		"Extend the API\r\n+ Keep the test helper.",
+		"Add tests for the parser\n\nKeep this paragraph.",
+		"Add a switch\n \t \nThe test server starts automatically.",
+	} {
+		if got := stripDirectives(in); got != in {
+			t.Errorf("stripDirectives(%q) = %q, want unchanged", in, got)
+		}
+	}
+}
+
+func TestStripDirectivesClosingPunctuation(t *testing.T) {
+	for _, in := range []string{
+		`Keep this. "Add tests." Keep that.`,
+		"Keep this. (Write tests!) Keep that.",
+		"Keep this. [Include coverage?] Keep that.",
+	} {
+		if got, want := stripDirectives(in), "Keep this. Keep that."; got != want {
+			t.Errorf("stripDirectives(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestMechanismVerbNominates(t *testing.T) {
 	if !mechanismVerbRe.MatchString("Exclude the unit and pagination values from the count query arguments.") {
 		t.Error("mechanism verb 'exclude' should nominate")

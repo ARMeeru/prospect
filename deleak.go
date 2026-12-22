@@ -18,10 +18,9 @@ import (
 //     at n≈30)
 //   - write instruction_class into meta.json and task.toml [metadata]
 
-// Punctuation inside a filename, email address or URL doesn't end a
-// sentence. A blank line separates a commit heading from its body even
-// when the heading has no final punctuation.
-var sentenceRe = regexp.MustCompile(`(?s).*?(?:[.!?]["')\]]*(?:\s+|$)|\r?\n[ \t]*\r?\n)`)
+// A blank line or a new bullet ends the previous fragment without making
+// it a complete sentence. Punctuation inside filenames and URLs is not a boundary.
+var boundaryRe = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+][ \t]+|\r?$)|[.!?]["')\]]*(?:\s+|$)`)
 var directiveRe = regexp.MustCompile(`(?is)\b(add|write|include|cover|extend|improve)\b.*\b(test|tests|coverage|sqlmock|mock|suite)\b`)
 
 // mechanism verbs: imperative change-language aimed at internals. Weak
@@ -30,12 +29,23 @@ var mechanismVerbRe = regexp.MustCompile(`(?i)\b(exclude|bind|suppress|strip|red
 
 // stripDirectives removes test-authoring sentences from a commit body.
 func stripDirectives(body string) string {
-	return strings.TrimSpace(sentenceRe.ReplaceAllStringFunc(body, func(sentence string) string {
-		if directiveRe.MatchString(sentence) {
-			return ""
+	var out strings.Builder
+	start := 0
+	for _, boundary := range boundaryRe.FindAllStringIndex(body, -1) {
+		i, end := boundary[0], boundary[1]
+		if !strings.ContainsAny(body[i:end], ".!?") {
+			// Keep the bullet with the next sentence, including its indentation.
+			out.WriteString(body[start:i])
+			start = i
+			continue
 		}
-		return sentence
-	}))
+		if !directiveRe.MatchString(body[start:end]) {
+			out.WriteString(body[start:end])
+		}
+		start = end
+	}
+	out.WriteString(body[start:])
+	return strings.TrimSpace(out.String())
 }
 
 // changedSymbols extracts Go function/method names appearing in the fix
