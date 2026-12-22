@@ -147,10 +147,8 @@ func TestRvRunArgsMountsTaskFilesReadOnly(t *testing.T) {
 func TestReverifyTrialPrivileges(t *testing.T) {
 	for _, support := range []string{"", "/tmp/support"} {
 		args := rvRunArgs("trial", "image", "/task", "/logs", support, "true")
-		for _, option := range []string{"--security-opt=no-new-privileges", "--cap-drop=ALL"} {
-			if i := slices.Index(args, option); i < 0 || i >= slices.Index(args, "image") {
-				t.Errorf("missing %s before image in %q", option, args)
-			}
+		if i := slices.Index(args, "--security-opt=no-new-privileges"); i < 0 || i >= slices.Index(args, "image") {
+			t.Errorf("missing no-new-privileges before image in %q", args)
 		}
 	}
 }

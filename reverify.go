@@ -526,10 +526,11 @@ func rvContainer(tag, dir, supportDir, script string) (string, error) {
 // rvRunArgs builds the docker run arguments for one trial. The task's tests,
 // solution and support files are mounted read-only: code running in the
 // trial must not be able to change the files later trials and the shipped
-// task use.
+// task use. Capabilities stay at Docker's default, as in Harbor, so a verdict
+// holds where the task later runs.
 func rvRunArgs(name, tag, dir, logsDir, supportDir, script string) []string {
 	args := []string{"run", "--rm", "--name", name,
-		"--security-opt=no-new-privileges", "--cap-drop=ALL",
+		"--security-opt=no-new-privileges",
 		"-v", filepath.Join(dir, "tests") + ":/tests:ro",
 		"-v", filepath.Join(dir, "solution") + ":/solution:ro",
 		"-v", logsDir + ":/logs"}
