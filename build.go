@@ -40,6 +40,9 @@ func runBuild(cfg buildConfig) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
+	if err := checkSuiteRoot(out); err != nil {
+		return err
+	}
 	mf, err := loadManifest(out)
 	if err != nil {
 		return err

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -53,6 +54,10 @@ func (m Meta) failToPass() []string {
 	return out
 }
 
+// commitIDRe matches the only values meta.json may hold as base or fix. They
+// are passed to git, which would read a value starting with "-" as an option.
+var commitIDRe = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
 // loadMeta reads a task dir's meta.json. Schema-1 metadata is refused with
 // a pointer to prospect migrate (decision D1: explicit migration, never
 // silent upgrades on read).
@@ -73,6 +78,11 @@ func loadMeta(dir string) (Meta, error) {
 	var m Meta
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return Meta{}, fmt.Errorf("%s: %w", filepath.Join(dir, "meta.json"), err)
+	}
+	for _, id := range []string{m.Base, m.Fix} {
+		if id != "" && !commitIDRe.MatchString(id) {
+			return Meta{}, fmt.Errorf("%s: %q is not a commit ID", filepath.Join(dir, "meta.json"), id)
+		}
 	}
 	return m, nil
 }

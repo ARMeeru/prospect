@@ -85,6 +85,9 @@ func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
 	}
 	var dirs []string
 	for _, root := range absRoots {
+		if err := checkSuite(root); err != nil {
+			return err
+		}
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			return err
