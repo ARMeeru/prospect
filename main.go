@@ -197,8 +197,9 @@ func cmdIssues(args []string) error {
 	fs := flag.NewFlagSet("issues", flag.ExitOnError)
 	repo := fs.String("issue-repo", "", issueRepoHelp)
 	pos := parseHoisted(fs, args, map[string]bool{"issue-repo": true})
-	if len(pos) != 1 {
-		return fmt.Errorf("usage: prospect issues <tasks-root> --issue-repo OWNER/REPO")
+	if len(pos) != 1 || *repo == "" {
+		fmt.Fprintln(os.Stderr, "usage: prospect issues <tasks-root> --issue-repo OWNER/REPO")
+		os.Exit(2)
 	}
 	return runIssues(pos[0], *repo)
 }

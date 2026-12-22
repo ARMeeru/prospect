@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -29,7 +31,7 @@ func execGH(args ...string) ([]byte, error) {
 
 var fixesRe = regexp.MustCompile(`(?im)^\s*(?:fixes|fix|closes|close|resolves|resolve)\b[^#\n]*#(\d+)`)
 
-var issueRepoRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
+var issueRepoRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+$`)
 var sourceRe = regexp.MustCompile(`(?m)^source = "([^"]+)"`)
 
 func validateIssueRepo(repo string) error {
@@ -37,6 +39,19 @@ func validateIssueRepo(repo string) error {
 		return fmt.Errorf("--issue-repo requires OWNER/REPO on github.com")
 	}
 	return nil
+}
+
+// isPRSource reports whether a task's source is pull request pr of repo on
+// github.com. mine records the origin remote's own form, so the scheme, a port,
+// a www prefix, a .git suffix and extra slashes are accepted. Lookups never use the source.
+func isPRSource(source, repo string, pr int) bool {
+	u, err := url.Parse(source)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	got := strings.Replace(path.Clean(u.Path), ".git/pull/", "/pull/", 1)
+	return host == "github.com" && strings.EqualFold(got, fmt.Sprintf("/%s/pull/%d", repo, pr))
 }
 
 type issueInfo struct{ title, body string }
@@ -123,9 +138,7 @@ func runIssues(root, repo string) error {
 			fmt.Printf("change-spec | %s (no source/pr)\n", e.Name())
 			continue
 		}
-		source := string(src[1])
-		want := fmt.Sprintf("github.com/%s/pull/%d", repo, meta.PR)
-		if meta.PR < 1 || !(strings.EqualFold(source, "https://"+want) || strings.EqualFold(source, "ssh://"+want)) {
+		if !isPRSource(string(src[1]), repo, meta.PR) {
 			return fmt.Errorf("%s: source does not match --issue-repo %s and PR %d", dir, repo, meta.PR)
 		}
 		tasks = append(tasks, task{dir, meta})

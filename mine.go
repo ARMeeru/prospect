@@ -290,7 +290,7 @@ func publicRepoURL(raw string) string {
 		return ""
 	}
 	u.User, u.RawQuery, u.Fragment = nil, "", ""
-	return strings.TrimSuffix(u.String(), ".git")
+	return strings.TrimSuffix(strings.TrimRight(u.String(), "/"), ".git")
 }
 
 func must(s string, err error) string {

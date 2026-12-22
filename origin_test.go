@@ -19,6 +19,8 @@ func TestPublicRepoURL(t *testing.T) {
 		"ssh://git@example.com/o/r.git":                          "ssh://example.com/o/r",
 		"git@github.com:o/r.git":                                 "https://github.com/o/r",
 		"https://github.com/o/r.git":                             "https://github.com/o/r",
+		"https://github.com/o/r.git/":                            "https://github.com/o/r",
+		"https://github.com/o/r/":                                "https://github.com/o/r",
 		"":                                                       "",
 		"/srv/git/r.git":                                         "",
 	}

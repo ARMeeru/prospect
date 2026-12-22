@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,16 +41,12 @@ func issueFixture(t *testing.T, root, task, slug string) string {
 }
 
 func TestIssuesRequireExplicitRepo(t *testing.T) {
-	for _, repo := range []string{"", "team/elsewhere", "team", "team/project/extra"} {
+	for _, repo := range []string{"", "team/elsewhere", "team", "team/project/extra", "team/..", "team/project?x=1"} {
 		t.Run("repo="+repo, func(t *testing.T) {
 			log := fakeIssueGH(t)
 			root := t.TempDir()
 			dir := issueFixture(t, root, "a", "team/project")
-			args := []string{root}
-			if repo != "" {
-				args = append(args, "--issue-repo", repo)
-			}
-			if err := cmdIssues(args); err == nil || !strings.Contains(err.Error(), "--issue-repo") {
+			if err := runIssues(root, repo); err == nil || !strings.Contains(err.Error(), "--issue-repo") {
 				t.Errorf("got %v, want repository authorization error", err)
 			}
 			if calls := mustRead(t, log); calls != "" {
@@ -109,5 +107,51 @@ func TestBuildRejectsInvalidIssueRepoBeforeMining(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Errorf("expected no output directory, stat returned %v", err)
+	}
+}
+
+func TestIssuesUsageExitsTwo(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCLIRefusesWithoutAllowHostExec$")
+	cmd.Env = append(os.Environ(), "PROSPECT_TEST_CLI=issues\x1f"+t.TempDir())
+	msg, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 || !strings.Contains(string(msg), "--issue-repo") {
+		t.Errorf("issues without the flag: err %v, output %q; want exit 2 naming --issue-repo", err, msg)
+	}
+}
+
+func TestIsPRSource(t *testing.T) {
+	for source, want := range map[string]bool{
+		"https://github.com/team/project/pull/7":             true,
+		"https://GitHub.com/Team/Project/pull/7":             true,
+		"https://github.com/team/project//pull/7":            true,
+		"https://github.com/team/project.git//pull/7":        true,
+		"https://www.github.com/team/project/pull/7":         true,
+		"http://github.com/team/project/pull/7":              true,
+		"ssh://github.com/team/project/pull/7":               true,
+		"ssh://github.com:22/team/project/pull/7":            true,
+		"https://github.com/team/project/pull/8":             false,
+		"https://github.com/team/other/pull/7":               false,
+		"https://github.com/x/team/project/pull/7":           false,
+		"https://notgithub.com/team/project/pull/7":          false,
+		"https://github.com.example/team/project/pull/7":     false,
+		"https://github.com@example.com/team/project/pull/7": false,
+		"https://example.com/github.com/team/project/pull/7": false,
+	} {
+		if got := isPRSource(source, "team/project", 7); got != want {
+			t.Errorf("isPRSource(%q) = %v, want %v", source, got, want)
+		}
+	}
+}
+
+func TestIssueRepoNames(t *testing.T) {
+	for repo, want := range map[string]bool{
+		"team/project": true, "handle_corp/my.repo_x-1": true,
+		"": false, "team": false, "a/b/c": false, "team/.": false, "team/..": false,
+		"../project": false, "-x/project": false, "team/a b": false, "team/a?b": false, "team/a#b": false,
+	} {
+		if err := validateIssueRepo(repo); (err == nil) != want {
+			t.Errorf("validateIssueRepo(%q) = %v, want valid %v", repo, err, want)
+		}
 	}
 }
