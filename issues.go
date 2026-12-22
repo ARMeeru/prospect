@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 func execGH(args ...string) ([]byte, error) {
@@ -90,6 +91,18 @@ func fetchPRBody(slug string, num int) (string, error) {
 	return r.Body, nil
 }
 
+// stripControl drops control characters other than newline and tab. Commit and
+// issue text can carry terminal escape sequences, which would change what a
+// reviewer sees when printing instruction.md.
+func stripControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func trimBody(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if len(s) > n {
@@ -164,7 +177,7 @@ func runIssues(root, repo string) error {
 		}
 
 		if newInstr != "" {
-			if err := os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(newInstr), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(stripControl(newInstr)), 0o644); err != nil {
 				return err
 			}
 		}

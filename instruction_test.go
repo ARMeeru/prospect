@@ -125,3 +125,51 @@ func TestCountCap(t *testing.T) {
 		t.Errorf("instruction.md not cleaned (found %q):\n%s", m, instr)
 	}
 }
+
+// TestInstructionsHaveNoControlCharacters covers terminal escape sequences in
+// text from a commit message and from a GitHub issue.
+func TestInstructionsHaveNoControlCharacters(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go build/test subprocesses")
+	}
+	const esc = "\x1b[2J\x1b[31m\u009b1m\r"
+	check := func(from, got string, want ...string) {
+		t.Helper()
+		if strings.ContainsAny(got, "\x1b\u009b\r") {
+			t.Errorf("%s: control characters in %q", from, got)
+		}
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: %q is missing from %q", from, w, got)
+			}
+		}
+	}
+
+	r := newTestRepo(t, "escapes")
+	r.write("go.mod", "module example.com/fixturedata\n\ngo 1.24\n")
+	r.write("count.go", countGo)
+	r.commit("2026-02-01T10:00:00 +0000", "chore: init module")
+	r.write("count.go", strings.Replace(countGo, "return n", "return n + 1", 1))
+	r.write("count_test.go", "package fixturedata\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) {\n\tif Count(1) != 2 {\n\t\tt.Fatal(\"wrong count\")\n\t}\n}\n")
+	r.commit("2026-02-02T10:00:00 +0000", "fix: count "+esc+"one more\n\nCount was\toff by one "+esc+"for every input.")
+	out := filepath.Join(t.TempDir(), "suite")
+	if err := mine(mineConfig{AllowHostExec: true, Repo: r.root, Out: out, Env: map[string]string{}}); err != nil {
+		t.Fatal(err)
+	}
+	mined, _ := filepath.Glob(filepath.Join(out, "fix-*", "instruction.md"))
+	if len(mined) != 1 {
+		t.Fatalf("mined %v, want one task", mined)
+	}
+	check("commit", mustRead(t, mined[0]), "one more", "Count was\toff by one")
+
+	log := fakeIssueGH(t)
+	gh := filepath.Join(filepath.Dir(log), "gh")
+	script := strings.Replace(mustRead(t, gh), `echo '{"title"`, `printf '%s\n' '{"title"`, 1)
+	mustWrite(t, gh, strings.Replace(script, `"body":"The greeting`, `"body":"\u001b[2J\u009b1m\r\nThe greeting`, 1))
+	root := t.TempDir()
+	dir := issueFixture(t, root, "a", "team/project")
+	if err := runIssues(root, "team/project"); err != nil {
+		t.Fatal(err)
+	}
+	check("issue", mustRead(t, filepath.Join(dir, "instruction.md")), "The greeting should include")
+}
