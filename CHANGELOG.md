@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.1.3](https://github.com/ARMeeru/prospect/compare/v0.1.2...v0.1.3) - 2026-12-22
+
+### Security
+- fix!: limit what a suite or repo from someone else can do by @ARMeeru in https://github.com/ARMeeru/prospect/pull/59
+
 ## [v0.1.2](https://github.com/ARMeeru/prospect/compare/v0.1.1...v0.1.2) - 2026-12-22
 
 ### Security
