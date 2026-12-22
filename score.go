@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +39,36 @@ var limitMarkers = []string{"session limit", "429"}
 
 type sweepInput struct{ Label, Dir string }
 
+// checkJobsDir refuses a jobs directory where a job, a trial or a file that
+// score or audit reads is a link or a special file. Skipping one instead would
+// hide a rate-limit hit or an origin fetch. Other links, such as those an agent
+// leaves in its own logs, are never read and are allowed.
+func checkJobsDir(root string) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == root || d.IsDir() || d.Type().IsRegular() {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(rel, string(os.PathSeparator))
+		read := len(parts) <= 2
+		switch d.Name() {
+		case "agent", "result.json", "exception.txt":
+			read = read || len(parts) == 3
+		}
+		switch filepath.Ext(path) {
+		case ".txt", ".json", ".jsonl":
+			read = read || slices.Contains(parts[:len(parts)-1], "agent")
+		}
+		if read {
+			return fmt.Errorf("%s: expected a regular file or directory", path)
+		}
+		return nil
+	})
+}
+
 type scoreInstance struct {
 	ID      string
 	Cluster string
@@ -45,6 +76,9 @@ type scoreInstance struct {
 
 // loadSuiteInstances reads instance metadata (schema 2) under a tasks root.
 func loadSuiteInstances(root string) ([]scoreInstance, error) {
+	if err := checkSuite(root); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
@@ -153,6 +187,9 @@ func loadSweep(in sweepInput, j *joiner) (*sweepData, error) {
 		Tokens:      map[string]*tokenTotals{},
 		InstPass:    map[string]bool{},
 		ClusterPass: map[string]bool{},
+	}
+	if err := checkJobsDir(in.Dir); err != nil {
+		return nil, err
 	}
 	jobResults, err := filepath.Glob(filepath.Join(in.Dir, "*", "result.json"))
 	if err != nil {

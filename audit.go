@@ -15,6 +15,9 @@ func runAudit(jobsDir, origin string) error {
 	if origin == "" {
 		return fmt.Errorf("origin pattern required (--origin)")
 	}
+	if err := checkJobsDir(jobsDir); err != nil {
+		return err
+	}
 	var violations []string
 	seen := map[string]bool{}
 	err := filepath.WalkDir(jobsDir, func(path string, d fs.DirEntry, err error) error {
