@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -49,9 +50,10 @@ var envErrRe = regexp.MustCompile(`(?i)(dial tcp|connection refused|no such host
 // The Docker-backed reverify steps sit behind function values so tests can
 // script trial results without Docker (#46 and #47 reuse this seam).
 var (
-	rvBuildImageFn = rvBuildImage
-	rvTrialFn      = rvTrial
-	rvCodeOnlyFn   = rvCodeOnlyRun
+	rvBuildImageFn  = rvBuildImage
+	rvRemoveImageFn = rvRemoveImage
+	rvTrialFn       = rvTrial
+	rvCodeOnlyFn    = rvCodeOnlyRun
 )
 
 type rvResult struct {
@@ -177,6 +179,7 @@ func reverifyOne(dir string) rvResult {
 		res.Note += err.Error()
 		return res
 	}
+	defer rvRemoveImageFn(image)
 	res.BuildOK = true
 
 	supportDir, support, cleanup, err := stageSupportFiles(dir)
@@ -413,24 +416,25 @@ func sanitizeTag(name string) string {
 	return "prospect-rv-" + trimmed
 }
 
-// rvBuildImage builds the task's environment image and returns its ID. Trials
-// run the ID, not the tag: another task, or another prospect run, can move the
-// tag to a different image at any time.
+// rvBuildImage builds the task's environment image and returns a name that only
+// this build has. Another task, or another prospect run, can move tag to a
+// different image at any time, and Docker may then delete the one it had. tag
+// stays on the image between runs so that the next build is fast.
 func rvBuildImage(tag, dir string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
-	build := exec.CommandContext(ctx, "docker", "build", "--rm", "-q", "-t", tag, filepath.Join(dir, "environment"))
-	var stderr strings.Builder
-	build.Stderr = &stderr
-	out, err := build.Output()
-	if err != nil {
-		return "", fmt.Errorf("docker build: %s", firstLines(stderr.String()+string(out), 3))
+	image := tag + ":" + rand.Text()
+	build := exec.CommandContext(ctx, "docker", "build", "--rm", "-q", "-t", tag, "-t", image, filepath.Join(dir, "environment"))
+	if out, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("docker build: %s", firstLines(string(out), 3))
 	}
-	lines := strings.Fields(string(out))
-	if len(lines) == 0 {
-		return "", fmt.Errorf("docker build printed no image ID")
-	}
-	return lines[len(lines)-1], nil
+	return image, nil
+}
+
+// rvRemoveImage removes the name rvBuildImage returned. The image itself stays
+// while tag still points to it.
+func rvRemoveImage(image string) {
+	exec.Command("docker", "rmi", image).Run()
 }
 
 // rvTrial runs one trial: fresh container, support files → base test →

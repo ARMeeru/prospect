@@ -20,9 +20,10 @@ type rvStub struct {
 // installRVStub swaps the Docker-backed reverify steps for scripted ones.
 func installRVStub(t *testing.T, stub rvStub) {
 	t.Helper()
-	oldBuild, oldTrial, oldCodeOnly := rvBuildImageFn, rvTrialFn, rvCodeOnlyFn
+	oldBuild, oldRemove, oldTrial, oldCodeOnly := rvBuildImageFn, rvRemoveImageFn, rvTrialFn, rvCodeOnlyFn
 	if stub.build != nil {
 		rvBuildImageFn = stub.build
+		rvRemoveImageFn = func(string) {}
 	}
 	if stub.trial != nil {
 		rvTrialFn = stub.trial
@@ -32,6 +33,7 @@ func installRVStub(t *testing.T, stub rvStub) {
 	}
 	t.Cleanup(func() {
 		rvBuildImageFn = oldBuild
+		rvRemoveImageFn = oldRemove
 		rvTrialFn = oldTrial
 		rvCodeOnlyFn = oldCodeOnly
 	})

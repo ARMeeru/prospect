@@ -15,7 +15,7 @@ func TestReverifyRunsTheImageItBuilt(t *testing.T) {
 	writeTree(t, filepath.Join(dir, "solution", "overlay"), map[string]string{"assets/data.txt": "x\n"})
 	var ran []string
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) (string, error) { return "sha256:built", nil },
+		build: func(tag, dir string) (string, error) { return "built:1", nil },
 		trial: func(image, dir, supportDir string) (string, string, string, string, error) {
 			ran = append(ran, image)
 			return "0", "1", "--- FAIL: TestX (0.00s)\n", "", nil
@@ -25,11 +25,16 @@ func TestReverifyRunsTheImageItBuilt(t *testing.T) {
 			return "1", nil
 		},
 	})
+	var removed []string
+	rvRemoveImageFn = func(image string) { removed = append(removed, image) }
 	if r := reverifyOne(dir); r.Verdict != "container-verified" {
 		t.Fatalf("verdict = %q (note: %s)", r.Verdict, r.Note)
 	}
-	if got := strings.Join(ran, " "); got != strings.TrimSpace(strings.Repeat("sha256:built ", 4)) {
+	if got := strings.Join(ran, " "); got != strings.TrimSpace(strings.Repeat("built:1 ", 4)) {
 		t.Errorf("containers ran %q, want the built image in 3 trials and the code-only run", got)
+	}
+	if len(removed) != 1 || removed[0] != "built:1" {
+		t.Errorf("removed %q, want the built image once", removed)
 	}
 }
 
@@ -52,6 +57,7 @@ func TestReverifyImagesOfSameNamedTasks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { rvRemoveImage(image) })
 		dirs[suite], images[suite] = dir, image
 	}
 	for suite, dir := range dirs {
