@@ -29,16 +29,18 @@ Two honesty notes on these numbers. First, instances that share reference tests 
 
 ```bash
 go build -o prospect .
-./prospect build /path/to/repo --out ./suite --allow-host-exec   # full pipeline: mine, reverify, deleak, issues, dedup
+./prospect build /path/to/repo --out ./suite --allow-host-exec   # mine, reverify, deleak, dedup
 ./prospect mine /path/to/repo --out ./mined --allow-host-exec [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...]
 ./prospect reverify ./mined --jobs 2          # re-verify emitted artifacts in their containers
 ./prospect deleak ./mined --repo /path/to/repo --name repo  # strip test-authoring directives, flag leak suspects
-./prospect issues ./mined                      # rewrite instructions from linked issue bodies
+./prospect issues ./mined --issue-repo OWNER/REPO  # rewrite instructions from linked GitHub issues
 ./prospect dedup ./mined                       # cluster instances sharing reference tests
 ./prospect score --suite ./suite SONNET=/jobs/a OPUS=/jobs/b  # cluster-weighted scorecard from Harbor job dirs
 ./prospect migrate ./mined                     # lift schema-1 task metadata to schema 2
 ./prospect audit <harbor-jobs-dir> --origin <repo-slug>  # leak audit for closed-book suites
 ```
+
+`build` skips the issues stage unless you pass `--issue-repo OWNER/REPO`. The standalone `issues` command requires the same flag. Choose the repository yourself. Both commands use your `gh` login on github.com and check the task sources against that repository before fetching PRs and issues. Issue text becomes part of the suite, so review it before sharing.
 
 Each sweep should also go through `scripts/dogfood-run.sh`, which records the tool commit, the Harbor version and a hash of the task Dockerfiles in a ledger, and audits closed-book transcripts for fetches from the private origin when `AUDIT_ORIGIN` is set.
 

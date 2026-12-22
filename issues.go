@@ -29,7 +29,15 @@ func execGH(args ...string) ([]byte, error) {
 
 var fixesRe = regexp.MustCompile(`(?im)^\s*(?:fixes|fix|closes|close|resolves|resolve)\b[^#\n]*#(\d+)`)
 
-var ghSlugRe = regexp.MustCompile(`github\.com[/:]([^/]+/[^/]+?)(?:\.git)?/`)
+var issueRepoRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
+var sourceRe = regexp.MustCompile(`(?m)^source = "([^"]+)"`)
+
+func validateIssueRepo(repo string) error {
+	if !issueRepoRe.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") {
+		return fmt.Errorf("--issue-repo requires OWNER/REPO on github.com")
+	}
+	return nil
+}
 
 type issueInfo struct{ title, body string }
 
@@ -49,7 +57,7 @@ func fetchIssue(slug string, num int) (issueInfo, error) {
 }
 
 func ghJSON(path string) ([]byte, error) {
-	return execGH("api", path)
+	return execGH("api", "--hostname", "github.com", path)
 }
 
 // fetchPRBody returns a PR's body text.
@@ -75,7 +83,10 @@ func trimBody(s string, n int) string {
 	return s
 }
 
-func runIssues(root string) error {
+func runIssues(root, repo string) error {
+	if err := validateIssueRepo(repo); err != nil {
+		return err
+	}
 	if err := checkSuite(root); err != nil {
 		return err
 	}
@@ -84,6 +95,12 @@ func runIssues(root string) error {
 		return err
 	}
 	classCounts := map[string]int{}
+	// Check the whole suite before the first lookup or instruction rewrite.
+	type task struct {
+		dir  string
+		meta Meta
+	}
+	var tasks []task
 	for _, e := range entries {
 		dir := filepath.Join(root, e.Name())
 		if !e.IsDir() {
@@ -100,47 +117,48 @@ func runIssues(root string) error {
 			}
 			return err // schema-1 metadata: run prospect migrate first
 		}
-		src := regexp.MustCompile(`source = "([^"]+)"`).FindStringSubmatch(string(tomlRaw))
-		setClass := func(cls string) error {
-			classCounts[cls]++
-			meta.InstructionClass = cls
-			meta.StagesRun = addStage(meta.StagesRun, "issues")
-			return saveMeta(dir, meta)
-		}
+		src := sourceRe.FindSubmatch(tomlRaw)
 		if src == nil || meta.PR == 0 {
 			classCounts["change-spec"]++
 			fmt.Printf("change-spec | %s (no source/pr)\n", e.Name())
 			continue
 		}
-		sm := ghSlugRe.FindStringSubmatch(src[1] + "/")
-		if sm == nil {
-			classCounts["change-spec"]++
-			fmt.Printf("change-spec | %s (non-github source)\n", e.Name())
-			continue
+		source := string(src[1])
+		want := fmt.Sprintf("github.com/%s/pull/%d", repo, meta.PR)
+		if meta.PR < 1 || !(strings.EqualFold(source, "https://"+want) || strings.EqualFold(source, "ssh://"+want)) {
+			return fmt.Errorf("%s: source does not match --issue-repo %s and PR %d", dir, repo, meta.PR)
 		}
-		slug := sm[1]
+		tasks = append(tasks, task{dir, meta})
+	}
 
+	for _, t := range tasks {
+		dir, meta := t.dir, t.meta
 		cls := "change-spec"
 		newInstr := ""
-		if body, err := fetchPRBody(slug, meta.PR); err == nil {
+		if body, err := fetchPRBody(repo, meta.PR); err == nil {
 			if m := fixesRe.FindStringSubmatch(body); m != nil {
 				num := atoi(m[1])
-				if iss, err := fetchIssue(slug, num); err == nil && len(strings.TrimSpace(iss.body)) > 40 {
+				if iss, err := fetchIssue(repo, num); err == nil && len(strings.TrimSpace(iss.body)) > 40 {
 					newInstr = fmt.Sprintf("# %s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nYour work will be validated by hidden verification tests. Do not add tests.\n",
 						iss.title, repoDisplayName(root), trimBody(iss.body, 1500))
 					cls = "bug-report"
-					fmt.Printf("bug-report   | %s (issue #%d)\n", e.Name(), num)
+					fmt.Printf("bug-report   | %s (issue #%d)\n", filepath.Base(dir), num)
 				}
 			}
 		}
 		if cls == "change-spec" {
-			fmt.Printf("change-spec | %s\n", e.Name())
+			fmt.Printf("change-spec | %s\n", filepath.Base(dir))
 		}
 
 		if newInstr != "" {
-			os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(newInstr), 0o644)
+			if err := os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(newInstr), 0o644); err != nil {
+				return err
+			}
 		}
-		if err := setClass(cls); err != nil {
+		classCounts[cls]++
+		meta.InstructionClass = cls
+		meta.StagesRun = addStage(meta.StagesRun, "issues")
+		if err := saveMeta(dir, meta); err != nil {
 			return err
 		}
 	}

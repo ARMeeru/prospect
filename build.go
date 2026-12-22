@@ -11,14 +11,15 @@ import (
 var buildStages = []string{"mine", "reverify", "deleak", "issues", "dedup"}
 
 type buildConfig struct {
-	Repo   string
-	Out    string
-	Since  string
-	Limit  int
-	Public bool
-	Skip   map[string]bool
-	Env    map[string]string
-	Jobs   int
+	Repo      string
+	Out       string
+	Since     string
+	Limit     int
+	Public    bool
+	Skip      map[string]bool
+	Env       map[string]string
+	Jobs      int
+	IssueRepo string
 	// AllowHostExec is passed to mine; see mineConfig.
 	AllowHostExec bool
 }
@@ -29,6 +30,11 @@ type buildConfig struct {
 // Unavailable tooling records a skip instead of failing the build: reverify
 // needs Docker, issues needs an authenticated gh.
 func runBuild(cfg buildConfig) error {
+	if cfg.IssueRepo != "" {
+		if err := validateIssueRepo(cfg.IssueRepo); err != nil {
+			return err
+		}
+	}
 	repo, err := filepath.Abs(cfg.Repo)
 	if err != nil {
 		return err
@@ -96,11 +102,15 @@ func runBuild(cfg buildConfig) error {
 		case "deleak":
 			err = runDeleak(out, repo, repoDisplayName(out))
 		case "issues":
+			if cfg.IssueRepo == "" {
+				skipStage(name, "no --issue-repo supplied")
+				continue
+			}
 			if ghAuthOK() != nil {
 				skipStage(name, "gh not authenticated")
 				continue
 			}
-			err = runIssues(out)
+			err = runIssues(out, cfg.IssueRepo)
 		case "dedup":
 			err = runDedup(out)
 		}
@@ -128,5 +138,5 @@ func runBuild(cfg buildConfig) error {
 
 // ghAuthOK reports whether the gh CLI is present and authenticated.
 func ghAuthOK() error {
-	return exec.Command("gh", "auth", "status").Run()
+	return exec.Command("gh", "auth", "status", "--hostname", "github.com").Run()
 }

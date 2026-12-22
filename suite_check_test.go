@@ -70,7 +70,7 @@ func TestStagesRefuseSymlinkedSuiteFiles(t *testing.T) {
 	stages := map[string]func(root string) error{
 		"deleak":   func(root string) error { return runDeleak(root, t.TempDir(), "x") },
 		"dedup":    runDedup,
-		"issues":   runIssues,
+		"issues":   func(root string) error { return runIssues(root, "team/project") },
 		"migrate":  runMigrate,
 		"reverify": func(root string) error { return runReverify([]string{root}, 1, nil) },
 		"build": func(root string) error {

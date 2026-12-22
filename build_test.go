@@ -8,24 +8,27 @@ import (
 )
 
 // TestBuildFixtureSuite runs the pipeline end to end on the fixture repo
-// without Docker or gh (reverify and issues skipped by flag, as on any
-// machine without those tools) and asserts the manifest and per-instance
+// without Docker or GitHub access and asserts the manifest and per-instance
 // metadata that build promises.
 func TestBuildFixtureSuite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go build/test subprocesses")
 	}
 	repo := buildFixtureRepo(t)
+	calls := fakeIssueGH(t)
 	out := filepath.Join(t.TempDir(), "suite")
 	err := runBuild(buildConfig{
 		Repo: repo, Out: out, Jobs: 1, AllowHostExec: true,
-		Skip: map[string]bool{"reverify": true, "issues": true},
+		Skip: map[string]bool{"reverify": true},
 		Env:  map[string]string{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	if got := mustRead(t, calls); got != "" {
+		t.Errorf("build without --issue-repo called gh: %s", got)
+	}
 	mf, err := loadManifest(out)
 	if err != nil || mf == nil {
 		t.Fatalf("suite.json: %v", err)
