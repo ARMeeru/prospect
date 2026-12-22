@@ -72,14 +72,15 @@ func cmdBuild(args []string) error {
 	since := fs.String("since", "", "only commits after this date (YYYY-MM-DD)")
 	limit := fs.Int("limit", 0, "max test-touching commits to examine (0 = all)")
 	public := fs.Bool("public", false, "origin is public (open-book); recorded in instance metadata")
+	issueRepo := fs.String("issue-repo", "", issueRepoHelp)
 	skip := fs.String("skip", "", "comma-separated stages to skip (mine,reverify,deleak,issues,dedup)")
 	jobs := fs.Int("jobs", 2, "concurrent reverify builds/trials")
 	allowHostExec := fs.Bool("allow-host-exec", false, "confirm the repo is trusted: mine runs its build and tests on this machine")
 	var envs kvList
 	fs.Var(&envs, "env", "test env var KEY=VALUE (repeatable)")
-	pos := parseHoisted(fs, args, map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "env": true})
+	pos := parseHoisted(fs, args, map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "env": true, "issue-repo": true})
 	if len(pos) < 1 || *out == "" {
-		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> --allow-host-exec [--since DATE] [--limit N] [--public] [--skip stage,...] [--env KEY=VALUE]...")
+		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> --allow-host-exec [--since DATE] [--limit N] [--public] [--issue-repo OWNER/REPO] [--skip stage,...] [--env KEY=VALUE]...")
 		os.Exit(2)
 	}
 	skips := map[string]bool{}
@@ -108,7 +109,7 @@ func cmdBuild(args []string) error {
 	env := envFlags(envs)
 	return runBuild(buildConfig{
 		Repo: pos[0], Out: *out, Since: *since, Limit: *limit,
-		Public: *public, Skip: skips, Env: env, Jobs: *jobs,
+		Public: *public, Skip: skips, Env: env, Jobs: *jobs, IssueRepo: *issueRepo,
 		AllowHostExec: *allowHostExec,
 	})
 }
@@ -190,14 +191,17 @@ func cmdDeleak(args []string) error {
 	return runDeleak(pos[0], *repo, *repoName)
 }
 
+const issueRepoHelp = "allow gh to read pull requests and issues from github.com/OWNER/REPO"
+
 func cmdIssues(args []string) error {
 	fs := flag.NewFlagSet("issues", flag.ExitOnError)
-	fs.Parse(args)
-	if fs.NArg() < 1 {
-		fmt.Fprintln(os.Stderr, "usage: prospect issues <tasks-root>")
+	repo := fs.String("issue-repo", "", issueRepoHelp)
+	pos := parseHoisted(fs, args, map[string]bool{"issue-repo": true})
+	if len(pos) != 1 || *repo == "" {
+		fmt.Fprintln(os.Stderr, "usage: prospect issues <tasks-root> --issue-repo OWNER/REPO")
 		os.Exit(2)
 	}
-	return runIssues(fs.Arg(0))
+	return runIssues(pos[0], *repo)
 }
 
 func cmdDedup(args []string) error {

@@ -35,7 +35,7 @@ func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv 
 	body := cleanCommitBody(commitBody(repo, cand.FixSHA), instructionBodyLimit)
 	instr := fmt.Sprintf("# %s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nImplement the change described above, following the repository's existing patterns. Your work will be validated by hidden verification tests.\n",
 		cand.Subject, repoName, body)
-	if err := os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(instr), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(stripControl(instr)), 0o644); err != nil {
 		return "", err
 	}
 

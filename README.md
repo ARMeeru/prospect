@@ -29,16 +29,18 @@ Two honesty notes on these numbers. First, instances that share reference tests 
 
 ```bash
 go build -o prospect .
-./prospect build /path/to/repo --out ./suite --allow-host-exec   # full pipeline: mine, reverify, deleak, issues, dedup
+./prospect build /path/to/repo --out ./suite --allow-host-exec   # mine, reverify, deleak, dedup
 ./prospect mine /path/to/repo --out ./mined --allow-host-exec [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...]
 ./prospect reverify ./mined --jobs 2          # re-verify emitted artifacts in their containers
 ./prospect deleak ./mined --repo /path/to/repo --name repo  # strip test-authoring directives, flag leak suspects
-./prospect issues ./mined                      # rewrite instructions from linked issue bodies
+./prospect issues ./mined --issue-repo OWNER/REPO  # rewrite instructions from linked GitHub issues
 ./prospect dedup ./mined                       # cluster instances sharing reference tests
 ./prospect score --suite ./suite SONNET=/jobs/a OPUS=/jobs/b  # cluster-weighted scorecard from Harbor job dirs
 ./prospect migrate ./mined                     # lift schema-1 task metadata to schema 2
 ./prospect audit <harbor-jobs-dir> --origin <repo-slug>  # leak audit for closed-book suites
 ```
+
+`build` skips the issues stage unless you pass `--issue-repo OWNER/REPO`. The standalone `issues` command requires the same flag. Choose the repository yourself. Both commands use your `gh` login on github.com and check the task sources against that repository before fetching PRs and issues. Issue text becomes part of the suite, so review it before sharing.
 
 Each sweep should also go through `scripts/dogfood-run.sh`, which records the tool commit, the Harbor version and a hash of the task Dockerfiles in a ledger, and audits closed-book transcripts for fetches from the private origin when `AUDIT_ORIGIN` is set.
 
@@ -55,10 +57,12 @@ Bug-fix diagnosis tasks do exist here, but only for repos where contributors lin
 ## Caveats
 
 - `mine` and `build` compile and run the mined repository's tests on your machine, as you, with your environment, so they refuse to start without `--allow-host-exec`. Only mine a repository you trust, from a clone you made yourself: a checkout someone else prepared can also run code through its git hooks and config. Running these stages in a container is planned.
+- `deleak` copies the fix commits into a temporary repository and reads them there, so commands set in the original repository's git config don't run. That relies on git's own protections, so use a git release from May 2024 or later.
+- `reverify` runs the test script that ships with each task, and that script reports its own result. A suite's author can make any task come out `container-verified`, so rely on that verdict only for suites you built yourself.
 - Go repos only, for now.
 - Instances sharing reference tests are clustered by `prospect dedup`; treat clusters, not raw counts, as units of evidence.
 - Service containers are parsed from the repo's GitHub Actions workflows. Tests that need services declared only in docker-compose (a mailpit instance, say) may stay unverified.
-- The failure witness accepts any failing graded test. Reverify puts the non-Go files the fix adds (fixtures, templates, static assets) in place before the base run and discards the task if the base then passes, so a missing file can't pass for the bug, but a base that fails for some other reason still does ([#4](https://github.com/ARMeeru/prospect/issues/4)). A task whose graded tests only pass with those support files present is discarded too: the files ship only with the solution, so a correct code fix can't pass it ([#29](https://github.com/ARMeeru/prospect/issues/29)). A review of the Echo suite on 2026-12-12 found one such task: the test fixtures went only into the reference solution, so a correct code fix still fails, and the old code failed because the fixtures were missing ([#3](https://github.com/ARMeeru/prospect/issues/3)). The other six suites haven't been re-checked yet, so the 292 may include tasks like it ([#5](https://github.com/ARMeeru/prospect/issues/5)).
+- The failure witness is a `--- FAIL` line in every trial for each test that fails before the fix and passes after it. It doesn't show why a test failed. Reverify puts the non-Go files the fix adds (fixtures, templates, static assets) in place before the base run and discards the task if the base then passes, so a missing file can't pass for the bug, but a base that fails for some other reason still does ([#4](https://github.com/ARMeeru/prospect/issues/4)). A task whose graded tests only pass with those support files present is discarded too: the files ship only with the solution, so a correct code fix can't pass it ([#29](https://github.com/ARMeeru/prospect/issues/29)). A review of the Echo suite on 2026-12-12 found one such task: the test fixtures went only into the reference solution, so a correct code fix still fails, and the old code failed because the fixtures were missing ([#3](https://github.com/ARMeeru/prospect/issues/3)). The other six suites haven't been re-checked yet, so the 292 may include tasks like it ([#5](https://github.com/ARMeeru/prospect/issues/5)).
 - The undiagnosed failure from our own runs (one concurrency-heavy fix passed on the host and failed in the container on both alpine and debian) is documented rather than hidden. Verification is strict; when in doubt it throws instances out.
 
 ## License

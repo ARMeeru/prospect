@@ -144,6 +144,15 @@ func TestRvRunArgsMountsTaskFilesReadOnly(t *testing.T) {
 	}
 }
 
+func TestReverifyTrialPrivileges(t *testing.T) {
+	for _, support := range []string{"", "/tmp/support"} {
+		args := rvRunArgs("trial", "image", "/task", "/logs", support, "true")
+		if i := slices.Index(args, "--security-opt=no-new-privileges"); i < 0 || i >= slices.Index(args, "image") {
+			t.Errorf("missing no-new-privileges before image in %q", args)
+		}
+	}
+}
+
 func TestServiceRunArgs(t *testing.T) {
 	svc := service{Name: "db", Image: "postgres:16", ContainerPort: 5432, Env: map[string]string{"POSTGRES_DB": "test"}}
 	args, err := serviceRunArgs("prospect-db-1", 40000, svc)

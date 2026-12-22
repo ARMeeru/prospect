@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -50,14 +51,14 @@ func stripDirectives(body string) string {
 
 // changedSymbols extracts Go function/method names appearing in the fix
 // commit's non-test diff hunk headers.
-func changedSymbols(repo, fixSha string, srcFiles []string) []string {
+func changedSymbols(repo, fixSha string, srcFiles []string) ([]string, error) {
 	seen := map[string]bool{}
 	hunkRe := regexp.MustCompile(`^@@ .* @@ ?(.*)$`)
 	symRe := regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\(`)
 	for _, f := range srcFiles {
 		out, err := git(repo, "show", fixSha, "--", f)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		for _, line := range strings.Split(out, "\n") {
 			if !strings.HasPrefix(line, "@@ ") {
@@ -78,7 +79,7 @@ func changedSymbols(repo, fixSha string, srcFiles []string) []string {
 		syms = append(syms, s)
 	}
 	sort.Strings(syms)
-	return syms
+	return syms, nil
 }
 
 func runDeleak(root, repo, repoName string) error {
@@ -89,8 +90,12 @@ func runDeleak(root, repo, repoName string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%-60s %-8s %s\n", "task", "flagged", "symbols-in-instruction")
-	flaggedCount, total := 0, 0
+	type task struct {
+		dir  string
+		meta Meta
+	}
+	var tasks []task
+	var fixes []string
 	for _, e := range entries {
 		dir := filepath.Join(root, e.Name())
 		if !e.IsDir() {
@@ -103,17 +108,40 @@ func runDeleak(root, repo, repoName string) error {
 			}
 			return err // schema-1 metadata: run prospect migrate first
 		}
-		total++
+		tasks = append(tasks, task{dir, meta})
+		if !slices.Contains(fixes, meta.Fix) {
+			fixes = append(fixes, meta.Fix)
+		}
+	}
+	// deleak has no --allow-host-exec, so it must not run the repo's commands.
+	repo, cleanup, err := copyCommits(repo, fixes)
+	if err != nil {
+		return fmt.Errorf("read the suite's fix commits from --repo: %w", err)
+	}
+	defer cleanup()
+	fmt.Printf("%-60s %-8s %s\n", "task", "flagged", "symbols-in-instruction")
+	flaggedCount, skipped := 0, 0
+	for _, t := range tasks {
+		dir, meta := t.dir, t.meta
 
 		// all non-test files the fix changed
-		files, _ := changedFiles(repo, meta.Fix)
+		files, err := changedFiles(repo, meta.Fix)
+		if err != nil {
+			// Keep the metadata: an empty symbol list would clear a leak flag.
+			skipped++
+			fmt.Printf("%-60s %-8s %s\n", filepath.Base(dir), "SKIPPED", "fix commit "+meta.Fix+" is not in --repo")
+			continue
+		}
 		var src []string
 		for _, f := range files {
 			if !strings.HasSuffix(f, "_test.go") {
 				src = append(src, f)
 			}
 		}
-		symbols := changedSymbols(repo, meta.Fix, src)
+		symbols, err := changedSymbols(repo, meta.Fix, src)
+		if err != nil {
+			return err
+		}
 
 		// rewrite instruction.md without directives
 		instrPath := filepath.Join(dir, "instruction.md")
@@ -178,9 +206,12 @@ func runDeleak(root, repo, repoName string) error {
 		if flag == "FLAG" {
 			flaggedCount++
 		}
-		fmt.Printf("%-60s %-8s %s\n", e.Name(), flag, reason)
+		fmt.Printf("%-60s %-8s %s\n", filepath.Base(dir), flag, reason)
 	}
-	recordStage(root, "deleak", "ok", "", map[string]int{"instances": total, "flagged": flaggedCount})
+	if skipped > 0 {
+		return fmt.Errorf("%d of %d tasks not checked, their fix commits are not in --repo", skipped, len(tasks))
+	}
+	recordStage(root, "deleak", "ok", "", map[string]int{"instances": len(tasks), "flagged": flaggedCount})
 	fmt.Println("\nclassify each FLAG row by hand: change-spec (names the change) vs bug-report (names the behavior); set instruction_class in meta.json + task.toml accordingly.")
 	return nil
 }

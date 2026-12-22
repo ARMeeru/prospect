@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -53,6 +55,48 @@ func testTouchingCommits(repo, since string, limit int) ([]commit, error) {
 		}
 	}
 	return cs, nil
+}
+
+// copyCommits fetches the given commits and their parents into a temporary bare
+// repository. Git runs commands named in a repository's own config (textconv,
+// gpg.program, a partial clone's uploadpack) even for show and log. A fetch
+// doesn't copy that config, and by ID it also finds commits that are no longer
+// on a branch.
+func copyCommits(repo string, shas []string) (string, func(), error) {
+	src, err := filepath.Abs(repo)
+	if err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp("", "prospect-commits-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	format := "sha256"
+	if slices.ContainsFunc(shas, func(sha string) bool { return len(sha) != 64 }) {
+		format = "sha1"
+	}
+	fetch := func(ids ...string) error {
+		_, err := git(dir, append([]string{"-c", "protocol.version=2", "fetch", "-q", "--depth=2", "--no-tags", "--", src}, ids...)...)
+		return err
+	}
+	_, err = git(dir, "init", "-q", "--bare", "--object-format="+format)
+	if err == nil && len(shas) > 0 {
+		if err = fetch(shas...); err != nil {
+			// One missing commit fails the whole fetch, so get the others one
+			// at a time. Reading a missing one later reports it.
+			for _, sha := range shas {
+				if fetch(sha) == nil {
+					err = nil
+				}
+			}
+		}
+	}
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return dir, cleanup, nil
 }
 
 // existsAt reports whether path exists in the tree at sha (false for a file
