@@ -51,7 +51,7 @@ func TestReverifyFullTrialBudget(t *testing.T) {
 			}
 			calls := 0
 			installRVStub(t, rvStub{
-				build:    func(tag, dir string) error { return nil },
+				build:    func(tag, dir string) (string, error) { return "image", nil },
 				trial:    scriptedTrials(results, &calls),
 				codeOnly: unexpectedCodeOnly(t),
 			})
@@ -71,7 +71,7 @@ func TestReverifyFixFailPassPassIsFlaky(t *testing.T) {
 	dir := writeRVTask(t, root, "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})
 	calls := 0
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			{base: "0", fix: "0", baseLog: "--- FAIL: TestX (0.00s)\n"},
 			cleanTrial(),
@@ -96,7 +96,7 @@ func TestReverifyAllFixFailuresDiscard(t *testing.T) {
 	dir := writeRVTask(t, root, "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})
 	calls := 0
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			{base: "0", fix: "0", baseLog: "--- FAIL: TestX (0.00s)\n"},
 			{base: "0", fix: "0", baseLog: "--- FAIL: TestX (0.00s)\n"},
@@ -121,7 +121,7 @@ func TestReverifyBasePassOnTrial2IsFlaky(t *testing.T) {
 	dir := writeRVTask(t, root, "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})
 	calls := 0
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			cleanTrial(),
 			{base: "1", fix: "1"},
@@ -145,7 +145,7 @@ func TestReverifyBasePassOnTrial1Discards(t *testing.T) {
 	dir := writeRVTask(t, root, "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})
 	calls := 0
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			{base: "1", fix: "1"},
 		}, &calls),
@@ -165,7 +165,7 @@ func TestReverifyConnectionErrorAfterPassIsFlaky(t *testing.T) {
 	dir := writeRVTask(t, root, "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})
 	calls := 0
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			cleanTrial(),
 			{
@@ -192,7 +192,7 @@ func TestReverifyConnectionErrorOnFirstFixFailureNeedsCompose(t *testing.T) {
 	dir := writeRVTask(t, root, "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})
 	calls := 0
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			{
 				base:    "0",
@@ -221,7 +221,7 @@ func TestReverifyFlakyCountedSeparately(t *testing.T) {
 	}
 	calls := 0
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			{base: "0", fix: "0", baseLog: "--- FAIL: TestX (0.00s)\n"},
 			cleanTrial(),

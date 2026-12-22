@@ -171,8 +171,8 @@ func reverifyOne(dir string) rvResult {
 		res.Note = "elevated-trials; "
 	}
 
-	tag := sanitizeTag(name)
-	if err := rvBuildImageFn(tag, dir); err != nil {
+	image, err := rvBuildImageFn(sanitizeTag(name), dir)
+	if err != nil {
 		res.Verdict = "build-failure"
 		res.Note += err.Error()
 		return res
@@ -191,7 +191,7 @@ func reverifyOne(dir string) rvResult {
 	required := meta.failToPass()
 	fixPassAny := false
 	for t := 1; t <= trials; t++ {
-		baseReward, fixReward, baseLog, fixLog, err := rvTrialFn(tag, dir, supportDir)
+		baseReward, fixReward, baseLog, fixLog, err := rvTrialFn(image, dir, supportDir)
 		if err != nil {
 			res.Verdict = "infra-error"
 			res.Note += fmt.Sprintf("trial %d: %v; ", t, err)
@@ -265,7 +265,7 @@ func reverifyOne(dir string) rvResult {
 		// Support files ship only with the solution, so the graded tests
 		// must also pass with the code change alone. One run is enough;
 		// the trials already established the base/fix direction.
-		reward, err := rvCodeOnlyFn(tag, dir, support)
+		reward, err := rvCodeOnlyFn(image, dir, support)
 		if err != nil {
 			res.Verdict = "infra-error"
 			res.Note += "code-only run: " + err.Error()
@@ -413,20 +413,29 @@ func sanitizeTag(name string) string {
 	return "prospect-rv-" + trimmed
 }
 
-// rvBuildImage builds the task's environment image.
-func rvBuildImage(tag, dir string) error {
+// rvBuildImage builds the task's environment image and returns its ID. Trials
+// run the ID, not the tag: another task, or another prospect run, can move the
+// tag to a different image at any time.
+func rvBuildImage(tag, dir string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	build := exec.CommandContext(ctx, "docker", "build", "--rm", "-q", "-t", tag, filepath.Join(dir, "environment"))
-	if out, err := build.CombinedOutput(); err != nil {
-		return fmt.Errorf("docker build: %s", firstLines(string(out), 3))
+	var stderr strings.Builder
+	build.Stderr = &stderr
+	out, err := build.Output()
+	if err != nil {
+		return "", fmt.Errorf("docker build: %s", firstLines(stderr.String()+string(out), 3))
 	}
-	return nil
+	lines := strings.Fields(string(out))
+	if len(lines) == 0 {
+		return "", fmt.Errorf("docker build printed no image ID")
+	}
+	return lines[len(lines)-1], nil
 }
 
 // rvTrial runs one trial: fresh container, support files → base test →
 // solve → fix test. supportDir is "" when the fix adds no support files.
-func rvTrial(tag, dir, supportDir string) (baseReward, fixReward, baseLog, fixLog string, err error) {
+func rvTrial(image, dir, supportDir string) (baseReward, fixReward, baseLog, fixLog string, err error) {
 	script := `if [ -d /support ]; then cp -r /support/. /app/; fi
 /tests/test.sh >/tmp/base.log 2>&1
 BR=$(cat /logs/verifier/reward.txt 2>/dev/null)
@@ -441,7 +450,7 @@ cat /tmp/base.log
 echo "--FIXLOG--"
 tail -40 /tmp/fix.log
 `
-	text, err := rvContainer(tag, dir, supportDir, script)
+	text, err := rvContainer(image, dir, supportDir, script)
 	if err != nil {
 		return "", "", "", "", err
 	}
@@ -470,7 +479,7 @@ tail -40 /tmp/fix.log
 // change alone passes: support files ship only with the solution today, so
 // a task whose graded tests need them can't be passed by a correct code fix
 // (#29). Returns the reward ("1" pass, "0" fail).
-func rvCodeOnlyRun(tag, dir string, support []string) (string, error) {
+func rvCodeOnlyRun(image, dir string, support []string) (string, error) {
 	var rm strings.Builder
 	for _, f := range support {
 		fmt.Fprintf(&rm, "rm -f -- %s\n", shellQuote("/app/"+f))
@@ -480,7 +489,7 @@ func rvCodeOnlyRun(tag, dir string, support []string) (string, error) {
 CR=$(cat /logs/verifier/reward.txt 2>/dev/null)
 echo "RVCODE=$CR"
 `
-	text, err := rvContainer(tag, dir, "", script)
+	text, err := rvContainer(image, dir, "", script)
 	if err != nil {
 		return "", err
 	}
@@ -501,7 +510,7 @@ func shellQuote(s string) string {
 // rvContainer runs script in a fresh container with the task's tests and
 // solution mounted read-only (plus staged support files at /support when
 // supportDir is set) and returns the combined output.
-func rvContainer(tag, dir, supportDir, script string) (string, error) {
+func rvContainer(image, dir, supportDir, script string) (string, error) {
 	logsDir, err := os.MkdirTemp("", "prospect-rv-logs-")
 	if err != nil {
 		return "", err
@@ -510,7 +519,7 @@ func rvContainer(tag, dir, supportDir, script string) (string, error) {
 	name := "prospect-rvc-" + strings.TrimPrefix(filepath.Base(logsDir), "prospect-rv-logs-")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", rvRunArgs(name, tag, dir, logsDir, supportDir, script)...)
+	cmd := exec.CommandContext(ctx, "docker", rvRunArgs(name, image, dir, logsDir, supportDir, script)...)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		// The timeout kills the docker client, not the container.
@@ -528,7 +537,7 @@ func rvContainer(tag, dir, supportDir, script string) (string, error) {
 // trial must not be able to change the files later trials and the shipped
 // task use. Capabilities stay at Docker's default, as in Harbor, so a verdict
 // holds where the task later runs.
-func rvRunArgs(name, tag, dir, logsDir, supportDir, script string) []string {
+func rvRunArgs(name, image, dir, logsDir, supportDir, script string) []string {
 	args := []string{"run", "--rm", "--name", name,
 		"--security-opt=no-new-privileges",
 		"-v", filepath.Join(dir, "tests") + ":/tests:ro",
@@ -537,7 +546,7 @@ func rvRunArgs(name, tag, dir, logsDir, supportDir, script string) []string {
 	if supportDir != "" {
 		args = append(args, "-v", supportDir+":/support:ro")
 	}
-	return append(args, tag, "bash", "-c", script)
+	return append(args, image, "bash", "-c", script)
 }
 
 func writeRVReport(root string, results []rvResult, public bool) {

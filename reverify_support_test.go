@@ -247,7 +247,7 @@ func TestReverifyStagingErrorInfraError(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
 	installRVStub(t, rvStub{
-		build:    func(tag, dir string) error { return nil },
+		build:    func(tag, dir string) (string, error) { return "image", nil },
 		trial:    unexpectedTrial(t),
 		codeOnly: unexpectedCodeOnly(t),
 	})

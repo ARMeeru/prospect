@@ -12,7 +12,7 @@ import (
 )
 
 type rvStub struct {
-	build    func(tag, dir string) error
+	build    func(tag, dir string) (string, error)
 	trial    func(tag, dir, supportDir string) (string, string, string, string, error)
 	codeOnly func(tag, dir string, support []string) (string, error)
 }
@@ -90,7 +90,7 @@ func TestReverifyInfraErrorOnTrialError(t *testing.T) {
 		t.Fatal(err)
 	}
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: func(tag, dir, supportDir string) (string, string, string, string, error) {
 			return "", "", "", "", errors.New("docker run: exit 1")
 		},
@@ -118,7 +118,7 @@ func TestReverifyInfraErrorOnCodeOnlyError(t *testing.T) {
 		t.Fatal(err)
 	}
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: func(tag, dir, supportDir string) (string, string, string, string, error) {
 			return "0", "1", "--- FAIL: TestX (0.00s)\n", "", nil
 		},
@@ -150,7 +150,7 @@ func TestReverifyAllInfraErrorReturnsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: func(tag, dir, supportDir string) (string, string, string, string, error) {
 			return "", "", "", "", errors.New("reward file missing")
 		},
@@ -184,7 +184,7 @@ func TestReverifyAllBuildFailureReturnsError(t *testing.T) {
 	writeRVTask(t, root, "task-a", nil)
 	writeRVTask(t, root, "task-b", nil)
 	installRVStub(t, rvStub{
-		build:    func(tag, dir string) error { return errors.New("docker build: boom") },
+		build:    func(tag, dir string) (string, error) { return "", errors.New("docker build: boom") },
 		trial:    unexpectedTrial(t),
 		codeOnly: unexpectedCodeOnly(t),
 	})
@@ -210,7 +210,7 @@ func TestReverifyOneVerifiedAmongInfraNoError(t *testing.T) {
 		t.Fatal(err)
 	}
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: func(tag, dir, supportDir string) (string, string, string, string, error) {
 			if filepath.Base(dir) == "infra-task" {
 				return "", "", "", "", errors.New("docker run: exit 1")

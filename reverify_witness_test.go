@@ -18,7 +18,7 @@ func TestReverifyMissingWitnessForSecondFailToPassTestDiscards(t *testing.T) {
 	calls := 0
 	missing := witnessTrial("--- FAIL: TestA (0.00s)\n")
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			missing,
 			missing,
@@ -48,7 +48,7 @@ func TestReverifyBasePassingTestPassOnBaseStillVerified(t *testing.T) {
 	calls := 0
 	trial := witnessTrial("--- FAIL: TestA (0.00s)\n")
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			trial,
 			trial,
@@ -75,7 +75,7 @@ func TestReverifyBasePassingFailNeverCountsAsWitness(t *testing.T) {
 	calls := 0
 	trial := witnessTrial("--- FAIL: TestB (0.00s)\n")
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			trial,
 			trial,
@@ -120,7 +120,7 @@ func TestReverifyNoFailToPassTestsDiscards(t *testing.T) {
 			calls := 0
 			trial := witnessTrial("# github.com/x/y [build failed]\nFAIL\n")
 			installRVStub(t, rvStub{
-				build: func(tag, dir string) error { return nil },
+				build: func(tag, dir string) (string, error) { return "image", nil },
 				trial: scriptedTrials([]scriptedTrialResult{
 					trial,
 					trial,
@@ -152,7 +152,7 @@ func TestReverifyNoFailToPassConnectionErrorNeedsCompose(t *testing.T) {
 		baseLog: "dial tcp 127.0.0.1:5432: connect: connection refused\n",
 	}
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			trial,
 		}, &calls),
@@ -183,7 +183,7 @@ func TestReverifyBaseConnectionErrorNeedsCompose(t *testing.T) {
 		baseLog: "dial tcp 127.0.0.1:5432: connect: connection refused\n",
 	}
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			trial,
 		}, &calls),
@@ -210,7 +210,7 @@ func TestReverifyLateBaseConnectionErrorNeedsCompose(t *testing.T) {
 	calls := 0
 	pass := witnessTrial("--- FAIL: TestA (0.00s)\n")
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			pass,
 			{
@@ -243,7 +243,7 @@ func TestReverifyWitnessRequiredOnEveryTrial(t *testing.T) {
 	calls := 0
 	pass := witnessTrial("--- FAIL: TestA (0.00s)\n")
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			pass,
 			witnessTrial("exit status 3\n"),
@@ -272,7 +272,7 @@ func TestReverifyWitnessForEveryFailToPassTest(t *testing.T) {
 	calls := 0
 	trial := witnessTrial("--- FAIL: TestB (0.00s)\n--- FAIL: TestA (0.00s)\n")
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: scriptedTrials([]scriptedTrialResult{
 			trial,
 			trial,

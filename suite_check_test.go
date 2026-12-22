@@ -93,7 +93,7 @@ func TestStagesRefuseSymlinkedSuiteFiles(t *testing.T) {
 		"task-a/tests", "task-a/solution/overlay/x.txt", "task-a/environment", "task-a/environment/repo",
 	}
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { t.Error("reverify built an image"); return nil },
+		build: func(tag, dir string) (string, error) { t.Error("reverify built an image"); return "image", nil },
 		trial: func(tag, dir, supportDir string) (string, string, string, string, error) {
 			return "0", "1", "", "", nil
 		},
@@ -142,7 +142,7 @@ func TestReverifyRefusesSymlinkWithoutMeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	installRVStub(t, rvStub{
-		build: func(tag, dir string) error { return nil },
+		build: func(tag, dir string) (string, error) { return "image", nil },
 		trial: func(tag, dir, supportDir string) (string, string, string, string, error) {
 			return "0", "1", "", "", nil
 		},
