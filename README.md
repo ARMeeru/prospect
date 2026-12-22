@@ -57,6 +57,7 @@ Bug-fix diagnosis tasks do exist here, but only for repos where contributors lin
 ## Caveats
 
 - `mine` and `build` compile and run the mined repository's tests on your machine, as you, with your environment, so they refuse to start without `--allow-host-exec`. Only mine a repository you trust, from a clone you made yourself: a checkout someone else prepared can also run code through its git hooks and config. Running these stages in a container is planned.
+- `deleak` copies the fix commits into a temporary repository and reads them there, so commands set in the original repository's git config don't run. That relies on git's own protections, so use a git release from May 2024 or later.
 - Go repos only, for now.
 - Instances sharing reference tests are clustered by `prospect dedup`; treat clusters, not raw counts, as units of evidence.
 - Service containers are parsed from the repo's GitHub Actions workflows. Tests that need services declared only in docker-compose (a mailpit instance, say) may stay unverified.
