@@ -569,6 +569,7 @@ func writeRVReport(root string, results []rvResult, public bool) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# re-verification — %s\n\n", root)
 	fmt.Fprintf(&b, "Counts: %s\n\n", formatVerdictCounts(counts))
+	b.WriteString("Each verdict relies on the task's own test script, so only trust it for suites you built yourself.\n\n")
 	b.WriteString("| verdict | task | trials | witness | note |\n|---|---|---|---|---|\n")
 	for _, r := range mine {
 		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s |\n", r.Verdict, filepath.Base(r.Dir), r.Trials, oneLine(r.Witness), oneLine(r.Note))
