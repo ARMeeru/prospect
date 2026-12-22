@@ -20,9 +20,13 @@ import (
 // the recipe, not the artifact.
 //
 // Policy (per Phase-1 external review):
-//   - risk-weighted trials: 5 for flake-prone (concurrency) tasks, 3 floor
-//   - any base-run that passes ⇒ discard (poisonous: bug not reliably observable)
-//   - any fix-run that fails ⇒ discard
+//   - risk-weighted trials: 5 for flake-prone (concurrency) tasks, 3 floor;
+//     container-verified requires the base to fail and the fix to pass in
+//     every trial, and trials_run equals that budget
+//   - base passing on trial 1 ⇒ discard (poisonous: bug not reliably
+//     observable); base passing on a later trial ⇒ flaky
+//   - fix failing on every trial ⇒ discard; a mix of fix passes and failures
+//     ⇒ flaky; flaky is not container-verified
 //   - trials stop early once the outcome is decided
 //   - both-directions-fail with connection errors ⇒ bucket "needs-compose",
 //     not discard: the instance is recoverable, its services are missing
@@ -52,7 +56,7 @@ type rvResult struct {
 	Trials      int    `json:"trials_run"`
 	BasePassAny bool   `json:"base_pass_any"`
 	FixFailAny  bool   `json:"fix_fail_any"`
-	Verdict     string `json:"verdict"` // container-verified | needs-compose | discard | build-failure | infra-error
+	Verdict     string `json:"verdict"` // container-verified | flaky | needs-compose | discard | build-failure | infra-error
 	Witness     string `json:"failure_witness,omitempty"`
 	// SupportFiles are the non-source files the fix adds. They are present
 	// in the base run, so their absence can't pass for the bug.
@@ -106,8 +110,8 @@ func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
 		go func(dir string) {
 			defer wg.Done()
 			sem <- struct{}{}
+			defer func() { <-sem }()
 			r := reverifyOne(dir)
-			<-sem
 			mu.Lock()
 			results = append(results, r)
 			mu.Unlock()
@@ -177,6 +181,7 @@ func reverifyOne(dir string) rvResult {
 	defer cleanup()
 	res.SupportFiles = support
 
+	fixPassAny := false
 	for t := 1; t <= trials; t++ {
 		baseReward, fixReward, baseLog, fixLog, err := rvTrialFn(tag, dir, supportDir)
 		if err != nil {
@@ -189,12 +194,17 @@ func reverifyOne(dir string) rvResult {
 		fixPass := fixReward == "1"
 		if basePass {
 			res.BasePassAny = true
-			res.Verdict = "discard"
-			if len(support) > 0 {
-				res.Note += fmt.Sprintf("base passed with the fix's support files present (%s): the failure came from the missing files, not the bug", strings.Join(support, ", "))
-			} else {
-				res.Note += "base passed (bug not reliably observable)"
+			if t == 1 {
+				res.Verdict = "discard"
+				if len(support) > 0 {
+					res.Note += fmt.Sprintf("base passed with the fix's support files present (%s): the failure came from the missing files, not the bug", strings.Join(support, ", "))
+				} else {
+					res.Note += "base passed (bug not reliably observable)"
+				}
+				return res
 			}
+			res.Verdict = "flaky"
+			res.Note += fmt.Sprintf("base passed on trial %d; ", t)
 			return res
 		}
 		if t == 1 && res.Witness == "" {
@@ -214,9 +224,10 @@ func reverifyOne(dir string) rvResult {
 		}
 		if !fixPass {
 			// retry within the trial budget to separate flake from hard fail;
-			// persistent fix-fail (or env-error signature) discards.
+			// a connection-error signature before any fix pass means services
+			// are missing, while after a pass it is just a flaky trial.
 			res.FixFailAny = true
-			if envErrRe.MatchString(fixLog) {
+			if !fixPassAny && envErrRe.MatchString(fixLog) {
 				res.Verdict = "needs-compose"
 				res.Note += "fix fails with service-connection error"
 				return res
@@ -224,14 +235,20 @@ func reverifyOne(dir string) rvResult {
 			res.Note += fmt.Sprintf("fix-fail trial %d; ", t)
 			continue
 		}
-		res.Verdict = "container-verified"
-		break
+		fixPassAny = true
 	}
-	if res.FixFailAny && res.Verdict != "container-verified" {
-		res.Verdict = "discard"
-		res.Note += "fix does not pass within trial budget"
+	if res.FixFailAny {
+		if fixPassAny {
+			res.Verdict = "flaky"
+			res.Note += fmt.Sprintf("fix failed in some of %d trials", trials)
+		} else {
+			res.Verdict = "discard"
+			res.Note += "fix does not pass within trial budget"
+		}
+		return res
 	}
-	if res.Verdict == "container-verified" && len(support) > 0 {
+	res.Verdict = "container-verified"
+	if len(support) > 0 {
 		// Support files ship only with the solution, so the graded tests
 		// must also pass with the code change alone. One run is enough;
 		// the trials already established the base/fix direction.

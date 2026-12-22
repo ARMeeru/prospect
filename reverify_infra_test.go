@@ -66,15 +66,15 @@ func assertFileUnchanged(t *testing.T, path string, before []byte) {
 
 func unexpectedTrial(t *testing.T) func(string, string, string) (string, string, string, string, error) {
 	return func(tag, dir, supportDir string) (string, string, string, string, error) {
-		t.Fatalf("unexpected trial for %s", dir)
-		return "", "", "", "", nil
+		t.Errorf("unexpected trial for %s", dir)
+		return "", "", "", "", errors.New("unexpected trial")
 	}
 }
 
 func unexpectedCodeOnly(t *testing.T) func(string, string, []string) (string, error) {
 	return func(tag, dir string, support []string) (string, error) {
-		t.Fatalf("unexpected code-only run for %s", dir)
-		return "", nil
+		t.Errorf("unexpected code-only run for %s", dir)
+		return "", errors.New("unexpected code-only run")
 	}
 }
 
