@@ -142,6 +142,34 @@ func TestReverifyNoFailToPassTestsDiscards(t *testing.T) {
 	}
 }
 
+func TestReverifyNoFailToPassConnectionErrorNeedsCompose(t *testing.T) {
+	root := t.TempDir()
+	dir := writeRVTask(t, root, "task-a", nil)
+	calls := 0
+	trial := scriptedTrialResult{
+		base:    "0",
+		fix:     "1",
+		baseLog: "dial tcp 127.0.0.1:5432: connect: connection refused\n",
+	}
+	installRVStub(t, rvStub{
+		build: func(tag, dir string) error { return nil },
+		trial: scriptedTrials([]scriptedTrialResult{
+			trial,
+		}, &calls),
+		codeOnly: unexpectedCodeOnly(t),
+	})
+	r := reverifyOne(dir)
+	if r.Verdict != "needs-compose" {
+		t.Fatalf("verdict = %q, want needs-compose (note: %s)", r.Verdict, r.Note)
+	}
+	if !strings.Contains(r.Note, "service-connection error") {
+		t.Errorf("note = %q, want the service-connection error", r.Note)
+	}
+	if r.Trials != 1 || calls != 1 {
+		t.Errorf("trials_run = %d, calls = %d, want 1", r.Trials, calls)
+	}
+}
+
 func TestReverifyBaseConnectionErrorNeedsCompose(t *testing.T) {
 	root := t.TempDir()
 	dir := writeRVTask(t, root, "task-a", &Meta{
