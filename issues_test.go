@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -333,5 +334,65 @@ func TestIssueRepoNames(t *testing.T) {
 		if err := validateIssueRepo(repo); (err == nil) != want {
 			t.Errorf("validateIssueRepo(%q) = %v, want valid %v", repo, err, want)
 		}
+	}
+}
+
+// The leak checks must describe the issue text the task ships with, whichever of
+// the two stages runs first.
+func TestLeakChecksCoverIssueText(t *testing.T) {
+	for _, order := range []string{"deleak issues", "issues deleak", "deleak issues deleak"} {
+		t.Run(order, func(t *testing.T) {
+			r, fix := deleakRepo(t)
+			apiGH(t, map[string]any{
+				"pulls/7":   map[string]any{"body": "Fixes #12"},
+				"issues/12": map[string]any{"title": "Wrong sum", "body": "Total returns one for every input. Add a test for it. The result should be two."},
+			})
+			root := t.TempDir()
+			dir := writeRVTask(t, root, "a", &Meta{Schema: metaSchema, PR: 7, Base: testSHA, Fix: fix})
+			mustWrite(t, filepath.Join(dir, "task.toml"), "source = \"https://github.com/team/project/pull/7\"\n[task]\n")
+			mustWrite(t, filepath.Join(dir, "instruction.md"), "# fix: sum\n\nRepository: `victim`\n\nClamp the result.\n")
+			for _, stage := range strings.Fields(order) {
+				var err error
+				if stage == "deleak" {
+					err = runDeleak(root, r.root, "victim")
+				} else {
+					err = runIssues(root, "team/project")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			text := mustRead(t, filepath.Join(dir, "instruction.md"))
+			if !strings.Contains(text, "Total returns one for every input. The result should be two.") {
+				t.Errorf("instruction = %q, want the issue text without its request for a test", text)
+			}
+			m, err := loadMeta(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !m.LeakFlag || !slices.Equal(m.LeakSymbols, []string{"Total"}) || len(m.LeakVerbs) != 0 {
+				t.Errorf("leak flag = %v, symbols = %q, verbs = %q; want only the symbol Total, from the issue text", m.LeakFlag, m.LeakSymbols, m.LeakVerbs)
+			}
+			if m.InstructionClass != "bug-report" {
+				t.Errorf("class = %q, want bug-report", m.InstructionClass)
+			}
+		})
+	}
+}
+
+// Without deleak, issues must not strip or judge anything.
+func TestIssuesWithoutDeleakKeepText(t *testing.T) {
+	apiGH(t, map[string]any{
+		"pulls/7":   map[string]any{"body": "Fixes #12"},
+		"issues/12": map[string]any{"title": "Wrong sum", "body": "Clamp returns one for every input. Add a test for it."},
+	})
+	root := t.TempDir()
+	dir := issueFixture(t, root, "a", "team/project")
+	if err := runIssues(root, "team/project"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := loadMeta(dir)
+	if text := mustRead(t, filepath.Join(dir, "instruction.md")); err != nil || !strings.Contains(text, "Add a test for it.") || m.LeakFlag {
+		t.Errorf("instruction = %q, leak flag = %v, err = %v; want the whole issue text and no flag", text, m.LeakFlag, err)
 	}
 }
