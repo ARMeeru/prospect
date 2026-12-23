@@ -146,7 +146,8 @@ func mine(cfg mineConfig) error {
 			return err
 		}
 		if earlier && mf.BaseImage != baseImage {
-			was := "suite.json records base image " + mf.BaseImage
+			// Quoted: suite.json may come from someone else.
+			was := fmt.Sprintf("suite.json records base image %.100q", mf.BaseImage)
 			if mf.BaseImage == "" {
 				was = "no base image is recorded for the tasks already here"
 			}

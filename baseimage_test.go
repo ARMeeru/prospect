@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // realResolveBaseImage is what mine calls outside tests.
@@ -469,6 +470,33 @@ func TestRemineWarnsOnUnpinnedSuite(t *testing.T) {
 			w := mineWarnings(t, mineConfig{Repo: repo, Out: out, Since: "2030-01-01", BaseImage: pinnedA})
 			if len(w) != 1 || !strings.Contains(w[0], "no base image is recorded") || !strings.Contains(w[0], pinnedA) || strings.Contains(w[0], "records base image") {
 				t.Errorf("re-mine of an unpinned suite printed %q, want one warning saying so and naming %s", w, pinnedA)
+			}
+		})
+	}
+}
+
+// suite.json may come from someone else, so what it records must not reach the
+// terminal as is.
+func TestRemineWarningQuotesRecordedBaseImage(t *testing.T) {
+	repo := buildUnreadAssetRepo(t)
+	for name, tc := range map[string]struct{ recorded, shown string }{
+		"control characters": {"evil\n\x1b[31mRED\x1b[0m", `"evil\n\x1b[31mRED\x1b[0m"`},
+		"too long":           {strings.Repeat("x", 500), `"` + strings.Repeat("x", 100) + `"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := suiteWith(t, tc.recorded)
+			writeRVTask(t, out, "task-a", &Meta{Schema: metaSchema, InstanceID: "task-a", Base: testSHA, Fix: testSHA})
+			printed := captureStdout(t, func() {
+				if err := mine(mineConfig{Repo: repo, Out: out, Env: map[string]string{}, AllowHostExec: true, Since: "2030-01-01", BaseImage: pinnedA}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if strings.IndexFunc(printed, func(r rune) bool { return r != '\n' && unicode.IsControl(r) }) >= 0 {
+				t.Errorf("printed a raw control character: %q", printed)
+			}
+			want := "\nwarning: suite.json records base image " + tc.shown + " and this run uses " + pinnedA + ";"
+			if strings.Count(printed, "warning:") != 1 || !strings.Contains(printed, want) {
+				t.Errorf("printed %q, want one warning line containing %q", printed, want)
 			}
 		})
 	}
