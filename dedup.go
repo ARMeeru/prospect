@@ -101,7 +101,7 @@ func runDedup(root string) error {
 			}
 		}
 		if len(members) > 1 {
-			fmt.Printf("%s (%d): %s\n", id, len(members), strings.Join(members, ", "))
+			fmt.Printf("%s (%d): %s\n", id, len(members), printable(strings.Join(members, ", ")))
 		}
 	}
 	recordStage(root, "dedup", "ok", "", map[string]int{"instances": len(tasks), "clusters": len(keys)})

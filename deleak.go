@@ -129,7 +129,7 @@ func runDeleak(root, repo, repoName string) error {
 		if err != nil {
 			// Keep the metadata: an empty symbol list would clear a leak flag.
 			skipped++
-			fmt.Printf("%-60s %-8s %s\n", filepath.Base(dir), "SKIPPED", "fix commit "+meta.Fix+" is not in --repo")
+			fmt.Printf("%-60s %-8s %s\n", printable(filepath.Base(dir)), "SKIPPED", "fix commit "+meta.Fix+" is not in --repo")
 			continue
 		}
 		var src []string
@@ -206,7 +206,7 @@ func runDeleak(root, repo, repoName string) error {
 		if flag == "FLAG" {
 			flaggedCount++
 		}
-		fmt.Printf("%-60s %-8s %s\n", filepath.Base(dir), flag, reason)
+		fmt.Printf("%-60s %-8s %s\n", printable(filepath.Base(dir)), flag, reason)
 	}
 	if skipped > 0 {
 		return fmt.Errorf("%d of %d tasks not checked, their fix commits are not in --repo", skipped, len(tasks))

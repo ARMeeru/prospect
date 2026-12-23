@@ -142,7 +142,8 @@ func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
 			mu.Lock()
 			results = append(results, r)
 			mu.Unlock()
-			fmt.Printf("[%s] %s %s\n", r.Verdict, filepath.Base(dir), r.Note)
+			// The directory name and much of the note come from the suite.
+			fmt.Printf("[%s] %s %s\n", r.Verdict, printable(filepath.Base(dir)), printable(r.Note))
 		}(dir)
 	}
 	wg.Wait()
@@ -683,7 +684,8 @@ func writeRVReport(root string, results []rvResult, public bool) {
 	b.WriteString("Each verdict relies on the task's own test script, so only trust it for suites you built yourself.\n\n")
 	b.WriteString("| verdict | task | trials | witness | note |\n|---|---|---|---|---|\n")
 	for _, r := range mine {
-		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s |\n", r.Verdict, filepath.Base(r.Dir), r.Trials, oneLine(r.Witness), oneLine(r.Note))
+		// The task name, the witness and the note come from the suite.
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s |\n", r.Verdict, printable(filepath.Base(r.Dir)), r.Trials, printable(oneLine(r.Witness)), printable(oneLine(r.Note)))
 	}
 	os.WriteFile(filepath.Join(root, "reverify-report.md"), []byte(b.String()), 0o644)
 

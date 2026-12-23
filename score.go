@@ -709,6 +709,8 @@ func sortedKeysOf(m map[string][]string) []string {
 	return ks
 }
 
+// renderScorecard builds the scorecard. Cluster and instance IDs come from the
+// suite's metadata, so they are escaped.
 func renderScorecard(root string, nInstances int, clusterIDs []string, clusters map[string][]string, sweeps []*sweepData, summaries []sweepSummary, pairs []pairStats) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# prospect scorecard\n\nSuite: %s (%d instances, %d clusters; effective-N = %d)\n\n", root, nInstances, len(clusterIDs), len(clusterIDs))
@@ -743,7 +745,7 @@ func renderScorecard(root string, nInstances int, clusterIDs []string, clusters 
 	}
 	b.WriteString("\n")
 	for _, c := range clusterIDs {
-		fmt.Fprintf(&b, "| %s | %d |", c, len(clusters[c]))
+		fmt.Fprintf(&b, "| %s | %d |", printable(c), len(clusters[c]))
 		for _, s := range sweeps {
 			fmt.Fprintf(&b, " %s |", passMark(s.ClusterPass, c))
 		}
@@ -761,7 +763,7 @@ func renderScorecard(root string, nInstances int, clusterIDs []string, clusters 
 	b.WriteString("\n")
 	for _, c := range clusterIDs {
 		for _, id := range clusters[c] {
-			fmt.Fprintf(&b, "| %s |", id)
+			fmt.Fprintf(&b, "| %s |", printable(id))
 			for _, s := range sweeps {
 				fmt.Fprintf(&b, " %s |", passMark(s.InstPass, id))
 			}
@@ -774,10 +776,10 @@ func renderScorecard(root string, nInstances int, clusterIDs []string, clusters 
 		for _, p := range pairs {
 			fmt.Fprintf(&b, "- **%s vs %s** (%d paired clusters): %s\n", p.A, p.B, p.PairedClusters, p.Verdict)
 			if len(p.AOnly) > 0 {
-				fmt.Fprintf(&b, "  - %s only: %s\n", p.A, strings.Join(p.AOnly, ", "))
+				fmt.Fprintf(&b, "  - %s only: %s\n", p.A, printable(strings.Join(p.AOnly, ", ")))
 			}
 			if len(p.BOnly) > 0 {
-				fmt.Fprintf(&b, "  - %s only: %s\n", p.B, strings.Join(p.BOnly, ", "))
+				fmt.Fprintf(&b, "  - %s only: %s\n", p.B, printable(strings.Join(p.BOnly, ", ")))
 			}
 		}
 	}

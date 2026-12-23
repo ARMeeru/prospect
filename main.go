@@ -52,7 +52,8 @@ func main() {
 			continue
 		}
 		if err := c.run(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "error:", err)
+			// An error can quote a suite, a jobs directory or git output.
+			fmt.Fprintln(os.Stderr, "error:", printable(err.Error()))
 			os.Exit(1)
 		}
 		return
