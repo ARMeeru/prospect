@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +32,10 @@ import (
 //   - base must show a `--- FAIL` line for every fail-to-pass test
 //     (test_names minus base_passing_tests) on every trial; a base-passing
 //     test never counts as a witness, and no fail-to-pass tests means discard
+//   - a panic stops the rest of a package's tests, so when the base log shows
+//     one (a test timeout aside), each fail-to-pass test without a line runs
+//     alone on the base code in a container of its own, and the `--- FAIL`
+//     line of that run is its witness
 //   - trials run the full budget unless a base pass, a missing witness, a
 //     connection error before any fix pass, or an infra error stops early
 //   - both-directions-fail with connection errors ⇒ bucket "needs-compose",
@@ -39,7 +44,7 @@ import (
 //     without the support files + tests): the files ship only with the
 //     solution today, so a correct code fix can't pass a task whose graded
 //     tests need them; discard pending #29
-//   - trial/code-only errors and support-file staging errors ⇒ "infra-error":
+//   - trial/solo/code-only errors and support-file staging errors ⇒ "infra-error":
 //     the host failed to run the task, not the task failed verification;
 //     meta.json stays untouched like build-failure
 
@@ -47,13 +52,19 @@ var flakeRe = regexp.MustCompile(`(?i)(concurrent|waitgroup|race|mutex|goroutine
 
 var envErrRe = regexp.MustCompile(`(?i)(dial tcp|connection refused|no such host|connect: |i/o timeout)`)
 
+var panicLineRe = regexp.MustCompile(`(?m)^panic: .*`)
+
+// runPatternRe matches the -run argument of an emitted tests/test.sh.
+var runPatternRe = regexp.MustCompile(`-run '\^\([^'\n]*\)\$'`)
+
 // The Docker-backed reverify steps sit behind function values so tests can
-// script trial results without Docker (#46 and #47 reuse this seam).
+// script trial results without Docker (#46, #47 and #57 reuse this seam).
 var (
 	rvBuildImageFn  = rvBuildImage
 	rvRemoveImageFn = rvRemoveImage
 	rvTrialFn       = rvTrial
 	rvCodeOnlyFn    = rvCodeOnlyRun
+	rvSoloFn        = rvSoloRun
 )
 
 type rvResult struct {
@@ -193,6 +204,7 @@ func reverifyOne(dir string) rvResult {
 
 	required := meta.failToPass()
 	fixPassAny := false
+	var soloNames []string // tests that got a witness from a solo run
 	for t := 1; t <= trials; t++ {
 		baseReward, fixReward, baseLog, fixLog, err := rvTrialFn(image, dir, supportDir)
 		if err != nil {
@@ -219,6 +231,23 @@ func reverifyOne(dir string) rvResult {
 			return res
 		}
 		witness, missing := failureWitness(baseLog, required)
+		var soloLogs string
+		if len(missing) > 0 && panicked(baseLog) {
+			lines, logs, err := soloWitnesses(image, dir, supportDir, missing)
+			if err != nil {
+				res.Verdict = "infra-error"
+				res.Note += fmt.Sprintf("trial %d: solo run: %v; ", t, err)
+				return res
+			}
+			soloLogs = logs
+			unrun := missing
+			witness, missing = failureWitness(witness+"\n"+lines, required)
+			for _, n := range unrun {
+				if !slices.Contains(missing, n) && !slices.Contains(soloNames, n) {
+					soloNames = append(soloNames, n)
+				}
+			}
+		}
 		if len(required) == 0 || len(missing) > 0 {
 			// reward 0 without an assertion-level failure for every fail-to-pass
 			// test: build error, module fetch, panic, or an exit without --- FAIL.
@@ -226,7 +255,7 @@ func reverifyOne(dir string) rvResult {
 			if len(required) > 0 {
 				reason = "missing witness for " + strings.Join(missing, ", ")
 			}
-			if envErrRe.MatchString(baseLog) {
+			if envErrRe.MatchString(baseLog + "\n" + soloLogs) {
 				res.Verdict = "needs-compose"
 				res.Note += fmt.Sprintf("base fails with service-connection error (no assertion witness: %s)", reason)
 			} else {
@@ -280,7 +309,54 @@ func reverifyOne(dir string) rvResult {
 			return res
 		}
 	}
+	if len(soloNames) > 0 {
+		res.Note += "witness from solo base run: " + strings.Join(soloNames, ", ")
+	}
 	return res
+}
+
+// panicked reports whether log shows a panic, which stops the rest of a
+// package's tests. The panic go test raises on its own timeout doesn't count.
+func panicked(log string) bool {
+	for _, line := range panicLineRe.FindAllString(log, -1) {
+		if !strings.HasPrefix(line, "panic: test timed out after") {
+			return true
+		}
+	}
+	return false
+}
+
+// soloWitnesses runs each named test alone on the base code. It returns the
+// --- FAIL lines of those that fail that way and the logs of every run. The
+// names come from meta.json, which is untrusted, and end up in a shell script,
+// so a name go test wouldn't accept is never run. Neither is one that leaves
+// test.sh as it was.
+func soloWitnesses(image, dir, supportDir string, names []string) (string, string, error) {
+	testSh, err := os.ReadFile(filepath.Join(dir, "tests", "test.sh"))
+	if err != nil {
+		return "", "", err
+	}
+	var lines, logs strings.Builder
+	for _, name := range names {
+		if !isTestName(name) {
+			continue
+		}
+		solo := runPatternRe.ReplaceAllLiteralString(string(testSh), "-run "+shellQuote("^("+name+")$"))
+		if solo == string(testSh) {
+			continue
+		}
+		reward, log, err := rvSoloFn(image, dir, supportDir, solo)
+		if err != nil {
+			return "", "", fmt.Errorf("%s: %w", name, err)
+		}
+		fmt.Fprintln(&logs, log)
+		if reward == "1" {
+			continue
+		}
+		line, _ := failureWitness(log, []string{name})
+		fmt.Fprintln(&lines, line)
+	}
+	return lines.String(), logs.String(), nil
 }
 
 // failureWitness asserts the base-direction failure is assertion-level
@@ -503,6 +579,35 @@ echo "RVCODE=$CR"
 		}
 	}
 	return "", fmt.Errorf("reward file missing")
+}
+
+// rvSoloRun runs testSh, a copy of tests/test.sh that selects one test, on the
+// base code: fresh container, support files → test. Returns the reward and the
+// full log.
+func rvSoloRun(image, dir, supportDir, testSh string) (reward, log string, err error) {
+	script := `if [ -d /support ]; then cp -r /support/. /app/; fi
+printf '%s' ` + shellQuote(testSh) + ` >/tmp/solo.sh
+bash /tmp/solo.sh >/tmp/solo.log 2>&1
+SR=$(cat /logs/verifier/reward.txt 2>/dev/null)
+[ -f /tmp/verify.log ] && cp /tmp/verify.log /tmp/solo.log
+echo "RVSOLO=$SR"
+echo "--SOLOLOG--"
+cat /tmp/solo.log
+`
+	text, err := rvContainer(image, dir, supportDir, script)
+	if err != nil {
+		return "", "", err
+	}
+	head, log, _ := strings.Cut(text, "--SOLOLOG--")
+	for _, line := range strings.Split(head, "\n") {
+		if v, ok := strings.CutPrefix(line, "RVSOLO="); ok {
+			reward = strings.TrimSpace(v)
+		}
+	}
+	if reward == "" {
+		return "", "", fmt.Errorf("reward file missing")
+	}
+	return reward, log, nil
 }
 
 // shellQuote single-quotes s for POSIX sh, so repo paths with spaces or

@@ -15,12 +15,13 @@ type rvStub struct {
 	build    func(tag, dir string) (string, error)
 	trial    func(tag, dir, supportDir string) (string, string, string, string, error)
 	codeOnly func(tag, dir string, support []string) (string, error)
+	solo     func(tag, dir, supportDir, testSh string) (string, string, error)
 }
 
 // installRVStub swaps the Docker-backed reverify steps for scripted ones.
 func installRVStub(t *testing.T, stub rvStub) {
 	t.Helper()
-	oldBuild, oldRemove, oldTrial, oldCodeOnly := rvBuildImageFn, rvRemoveImageFn, rvTrialFn, rvCodeOnlyFn
+	oldBuild, oldRemove, oldTrial, oldCodeOnly, oldSolo := rvBuildImageFn, rvRemoveImageFn, rvTrialFn, rvCodeOnlyFn, rvSoloFn
 	if stub.build != nil {
 		rvBuildImageFn = stub.build
 		rvRemoveImageFn = func(string) {}
@@ -31,11 +32,15 @@ func installRVStub(t *testing.T, stub rvStub) {
 	if stub.codeOnly != nil {
 		rvCodeOnlyFn = stub.codeOnly
 	}
+	if stub.solo != nil {
+		rvSoloFn = stub.solo
+	}
 	t.Cleanup(func() {
 		rvBuildImageFn = oldBuild
 		rvRemoveImageFn = oldRemove
 		rvTrialFn = oldTrial
 		rvCodeOnlyFn = oldCodeOnly
+		rvSoloFn = oldSolo
 	})
 }
 
