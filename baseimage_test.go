@@ -588,12 +588,17 @@ func TestBaseImageDigestFlag(t *testing.T) {
 	}
 }
 
-// runCLI runs a command in a child process, because a usage error exits inside
-// the command. See TestCLIRefusesWithoutAllowHostExec.
-func runCLI(args ...string) (output string, exit int, err error) {
+// cliCommand is prospect with args, run in a child process, because a usage
+// error exits inside the command. See TestCLIRefusesWithoutAllowHostExec.
+func cliCommand(args ...string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCLIRefusesWithoutAllowHostExec$")
 	cmd.Env = append(os.Environ(), "PROSPECT_TEST_CLI="+strings.Join(args, "\x1f"))
-	msg, err := cmd.CombinedOutput()
+	return cmd
+}
+
+// runCLI runs a command with stdout and stderr in one string.
+func runCLI(args ...string) (output string, exit int, err error) {
+	msg, err := cliCommand(args...).CombinedOutput()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return string(msg), ee.ExitCode(), nil

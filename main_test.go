@@ -12,7 +12,7 @@ func mineFlagSet() (*flag.FlagSet, map[string]bool) {
 	fs.String("since", "", "")
 	fs.Int("limit", 0, "")
 	fs.String("out", "mined", "")
-	fs.Bool("emit-unverified", false, "")
+	fs.Bool("allow-host-exec", false, "")
 	fs.Bool("probe-only", false, "")
 	var envs kvList
 	fs.Var(&envs, "env", "")
@@ -42,9 +42,9 @@ func TestParseHoistedMineOrders(t *testing.T) {
 		},
 		{
 			note: "bool flag between positional and value flag",
-			args: []string{"repo", "--emit-unverified", "--out", "x"},
+			args: []string{"repo", "--allow-host-exec", "--out", "x"},
 			pos:  []string{"repo"},
-			want: map[string]string{"emit-unverified": "true", "out": "x"},
+			want: map[string]string{"allow-host-exec": "true", "out": "x"},
 		},
 		{
 			note: "equals form after positional",

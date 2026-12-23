@@ -2,10 +2,10 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -304,14 +304,20 @@ func TestMineRejectsUnsafeEnvFlag(t *testing.T) {
 }
 
 // TestCLIRefusesWithoutAllowHostExec runs the mine and build commands in a
-// child process, because a usage error exits inside the command.
+// child process, because a usage error exits inside the command. The other
+// CLI tests start the same child: with PROSPECT_TEST_CLI set it runs main.
 func TestCLIRefusesWithoutAllowHostExec(t *testing.T) {
-	if line := os.Getenv("PROSPECT_TEST_CLI"); line != "" {
-		args := strings.Split(line, "\x1f")
-		if err := commands[args[0]](args[1:]); err != nil {
-			fmt.Fprintln(os.Stderr, "error:", err)
-			os.Exit(1)
+	if line, ok := os.LookupEnv("PROSPECT_TEST_CLI"); ok {
+		if v := os.Getenv("PROSPECT_TEST_VERSION"); v != "" {
+			readBuildInfo = func() (*debug.BuildInfo, bool) {
+				return &debug.BuildInfo{Main: debug.Module{Version: v}}, true
+			}
 		}
+		os.Args = []string{"prospect"}
+		if line != "" {
+			os.Args = append(os.Args, strings.Split(line, "\x1f")...)
+		}
+		main()
 		os.Exit(0)
 	}
 	for _, sub := range []string{"mine", "build"} {
