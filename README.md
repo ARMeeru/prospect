@@ -40,6 +40,8 @@ go build -o prospect .
 ./prospect audit <harbor-jobs-dir> --origin <repo-slug>  # leak audit for closed-book suites
 ```
 
+`--env` values are written in plain text to every task (`task.toml`, Dockerfile) and to `suite.json`. A secret passed this way ships with every copy of the suite.
+
 `build` skips the issues stage unless you pass `--issue-repo OWNER/REPO`. The standalone `issues` command requires the same flag. Choose the repository yourself. Both commands use your `gh` login on github.com and check the task sources against that repository before fetching PRs and issues. Issue text becomes part of the suite, so review it before sharing.
 
 Each sweep should also go through `scripts/dogfood-run.sh`, which records the tool commit, the Harbor version and a hash of the task Dockerfiles in a ledger, and audits closed-book transcripts for fetches from the private origin when `AUDIT_ORIGIN` is set.

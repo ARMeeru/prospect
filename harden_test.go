@@ -335,3 +335,15 @@ func TestCLIRefusesWithoutAllowHostExec(t *testing.T) {
 		t.Errorf("mine with a tab in --env: err %v, output %q; want exit 2 naming --env", err, msg)
 	}
 }
+
+func TestEnvFlagHelpSaysValuesAreStored(t *testing.T) {
+	const want = "test env var KEY=VALUE (repeatable); stored in plain text in every task and in suite.json, never pass a secret"
+	for _, sub := range []string{"mine", "build"} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestCLIRefusesWithoutAllowHostExec$")
+		cmd.Env = append(os.Environ(), "PROSPECT_TEST_CLI="+sub+"\x1f-h")
+		msg, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(msg), want) {
+			t.Errorf("%s -h: err %v, output %q; want the --env help to say %q", sub, err, msg, want)
+		}
+	}
+}
