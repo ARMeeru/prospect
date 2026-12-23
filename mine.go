@@ -138,8 +138,14 @@ func mine(cfg mineConfig) error {
 	}
 	mf.Schema = manifestSchema
 	if !cfg.ProbeOnly {
-		if mf.BaseImage != "" && mf.BaseImage != baseImage {
-			fmt.Printf("warning: suite.json records base image %s and this run uses %s; tasks this run does not emit again keep their old FROM line\n", mf.BaseImage, baseImage)
+		// Suites from builds that did not pin have no base_image; their emitted
+		// count, read before this run replaces it, tells whether there are tasks.
+		if mf.BaseImage != baseImage && (mf.BaseImage != "" || mf.Totals["emitted"] > 0) {
+			was := "suite.json records base image " + mf.BaseImage
+			if mf.BaseImage == "" {
+				was = "this suite was mined without a pinned image"
+			}
+			fmt.Printf("warning: %s and this run uses %s; tasks this run does not emit again keep their old FROM line\n", was, baseImage)
 		}
 		mf.BaseImage = baseImage
 	}

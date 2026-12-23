@@ -397,24 +397,31 @@ func captureStdout(t *testing.T, run func()) string {
 	return mustRead(t, f.Name())
 }
 
+// mineWarnings mines with cfg and returns the warning lines it printed.
+func mineWarnings(t *testing.T, cfg mineConfig) (warnings []string) {
+	t.Helper()
+	cfg.Env, cfg.AllowHostExec = map[string]string{}, true
+	printed := captureStdout(t, func() {
+		if err := mine(cfg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, line := range strings.Split(printed, "\n") {
+		if strings.HasPrefix(line, "warning:") {
+			warnings = append(warnings, line)
+		}
+	}
+	return warnings
+}
+
 func TestRemineWarnsOnDifferentBaseImage(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go build/test subprocesses")
 	}
 	repo := buildUnreadAssetRepo(t)
 	out := filepath.Join(t.TempDir(), "suite")
-	run := func(image string) (warnings []string) {
-		printed := captureStdout(t, func() {
-			if err := mine(mineConfig{Repo: repo, Out: out, Env: map[string]string{}, AllowHostExec: true, BaseImage: image}); err != nil {
-				t.Fatal(err)
-			}
-		})
-		for _, line := range strings.Split(printed, "\n") {
-			if strings.HasPrefix(line, "warning:") {
-				warnings = append(warnings, line)
-			}
-		}
-		return warnings
+	run := func(image string) []string {
+		return mineWarnings(t, mineConfig{Repo: repo, Out: out, BaseImage: image})
 	}
 	if w := run(pinnedA); len(w) != 0 {
 		t.Errorf("first mine warned: %q", w)
@@ -427,6 +434,50 @@ func TestRemineWarnsOnDifferentBaseImage(t *testing.T) {
 	}
 	if got := recordedBaseImage(t, out); got != pinnedB {
 		t.Errorf("base_image = %q, want %q", got, pinnedB)
+	}
+}
+
+func TestRemineWarnsOnUnpinnedSuite(t *testing.T) {
+	// A suite from a build that did not pin: tasks emitted, no base_image.
+	out := t.TempDir()
+	if err := (&suiteManifest{Schema: manifestSchema, Totals: map[string]int{"emitted": 1}}).save(out); err != nil {
+		t.Fatal(err)
+	}
+	// The filter leaves this run nothing to emit, so the old tasks all stay.
+	cfg := mineConfig{Repo: buildUnreadAssetRepo(t), Out: out, Since: "2030-01-01", BaseImage: pinnedA}
+	w := mineWarnings(t, cfg)
+	if len(w) != 1 || !strings.Contains(w[0], "mined without a pinned image") || !strings.Contains(w[0], pinnedA) || strings.Contains(w[0], "records base image") {
+		t.Errorf("re-mine of an unpinned suite printed %q, want one warning saying so and naming %s", w, pinnedA)
+	}
+}
+
+func TestRemineDoesNotWarnWithoutEarlierTasks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go build/test subprocesses")
+	}
+	repo := buildUnreadAssetRepo(t)
+	// Each of these leaves a suite.json with no base_image and no task.
+	for name, leave := range map[string]func(t *testing.T, out string){
+		"probe": func(t *testing.T, out string) {
+			mineWarnings(t, mineConfig{Repo: repo, Out: out, ProbeOnly: true})
+		},
+		"failed lookup in build": func(t *testing.T, out string) {
+			stubResolve(t, "", errors.New("registry is down"))
+			if err := runBuild(buildConfig{Repo: repo, Out: out, Jobs: 1, AllowHostExec: true, Env: map[string]string{}}); err == nil {
+				t.Fatal("build succeeded without a base image")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "suite")
+			leave(t, out)
+			if got := recordedBaseImage(t, out); got != "" {
+				t.Fatalf("precondition: base_image = %q", got)
+			}
+			if w := mineWarnings(t, mineConfig{Repo: repo, Out: out, BaseImage: pinnedA}); len(w) != 0 {
+				t.Errorf("first mine that emits a task warned: %q", w)
+			}
+		})
 	}
 }
 
