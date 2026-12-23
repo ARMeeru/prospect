@@ -175,6 +175,107 @@ func TestScoreTrialMetadataConsistency(t *testing.T) {
 	}
 }
 
+// writeJobsDir writes the given files, by slash-separated path, into a new
+// directory and returns it.
+func writeJobsDir(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+const (
+	emptyJobJSON = `{"stats":{"evals":{}}}`
+	fixtureTrial = "alpha-pr1-fix-date-parse-clamps-__t1"
+)
+
+func TestScoreRefusesSweepWithoutTrials(t *testing.T) {
+	suite := filepath.Join("testdata", "score", "suite")
+	good := filepath.Join("testdata", "score", "jobs", "model-b")
+	for name, c := range map[string]struct {
+		dir    string
+		oneJob bool
+	}{
+		"a job instead of the directory holding it": {filepath.Join("testdata", "score", "jobs", "model-a", "job-1"), true},
+		"a job with no trial yet":                   {writeJobsDir(t, map[string]string{"result.json": emptyJobJSON}), true},
+		"empty directory":                           {t.TempDir(), false},
+		"holds only a job with no trial":            {writeJobsDir(t, map[string]string{"job-1/result.json": emptyJobJSON}), false},
+		"a trial directory": {writeJobsDir(t, map[string]string{
+			"result.json": `{"trial_name":"` + fixtureTrial + `"}`,
+		}), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := t.TempDir()
+			stdout, stderr, exit := streams(t, cliCommand("score", "--suite", suite,
+				"--out", filepath.Join(out, "card"), "good="+good, "oracle="+c.dir))
+			want := "error: oracle (" + c.dir + "): no trials found"
+			if c.oneJob {
+				want += "; this is one Harbor job, pass the directory that contains it (the one given to harbor run -o)"
+			}
+			if exit != 1 || stdout != "" || stderr != want+"\n" {
+				t.Errorf("exit %d, stdout %q, stderr %q; want exit 1 and %q", exit, stdout, stderr, want)
+			}
+			if ents, err := os.ReadDir(out); err != nil || len(ents) != 0 {
+				t.Errorf("wrote %v (%v), want no scorecard files", ents, err)
+			}
+		})
+	}
+}
+
+// TestScoreKeepsSweepWithoutRewards covers sweeps that have a trial but leave
+// some of what score reads out. Each still gets its scorecard.
+func TestScoreKeepsSweepWithoutRewards(t *testing.T) {
+	trial := "job-1/" + fixtureTrial
+	for name, c := range map[string]struct {
+		files map[string]string
+		row   string
+	}{
+		"only an exception file": {map[string]string{
+			"job-1/result.json":      emptyJobJSON,
+			trial + "/exception.txt": "AgentTimeoutError",
+		}, "| m | 0 | 1 | 0 | 0/0 |"},
+		"only a rate limit": {map[string]string{
+			"job-1/result.json":      emptyJobJSON,
+			trial + "/exception.txt": "API Error: 429",
+		}, "| m | 0 | 1 | 1 | 0/0 |"},
+		"only a trial result": {map[string]string{
+			"job-1/result.json":    emptyJobJSON,
+			trial + "/result.json": `{"trial_name":"` + fixtureTrial + `"}`,
+		}, "| m | 0 | 0 | 0 | 0/0 |"},
+		"only a reward": {map[string]string{
+			"job-1/result.json": `{"stats":{"evals":{"k":{"reward_stats":{"reward":{"0.0":["` + fixtureTrial + `"]}}}}}}`,
+		}, "| m | 1 | 0 | 0 | 0/1 |"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prefix := filepath.Join(t.TempDir(), "card")
+			err := runScore(filepath.Join("testdata", "score", "suite"),
+				[]sweepInput{{Label: "m", Dir: writeJobsDir(t, c.files)}}, "", prefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			md, err := os.ReadFile(prefix + ".md")
+			if err != nil || !strings.Contains(string(md), c.row) {
+				t.Errorf("scorecard (%v), want the row %q:\n%s", err, c.row, md)
+			}
+		})
+	}
+}
+
+func TestScoreUsageSaysWhichDirectory(t *testing.T) {
+	stdout, stderr, exit := streams(t, cliCommand("score"))
+	if exit != 2 || stdout != "" || !strings.Contains(stderr, "<jobs-dir> is the directory given to harbor run -o") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want the usage to say which directory to pass", exit, stdout, stderr)
+	}
+}
+
 func TestSignTestP(t *testing.T) {
 	cases := []struct {
 		nPlus, nMinus int
