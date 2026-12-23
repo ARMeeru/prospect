@@ -115,6 +115,21 @@ func isTaskDir(dir string) bool {
 	return false
 }
 
+// holdsTask reports whether a top-level entry of root is a task. It lists the
+// directory rather than globbing it, since a path may hold [ or *.
+func holdsTask(root string) (bool, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		if isTaskDir(filepath.Join(root, e.Name())) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // loadManifest reads suite.json under root; (nil, nil) when absent.
 func loadManifest(root string) (*suiteManifest, error) {
 	raw, err := os.ReadFile(filepath.Join(root, "suite.json"))

@@ -437,17 +437,58 @@ func TestRemineWarnsOnDifferentBaseImage(t *testing.T) {
 	}
 }
 
-func TestRemineWarnsOnUnpinnedSuite(t *testing.T) {
-	// A suite from a build that did not pin: tasks emitted, no base_image.
-	out := t.TempDir()
-	if err := (&suiteManifest{Schema: manifestSchema, Totals: map[string]int{"emitted": 1}}).save(out); err != nil {
+// suiteWith writes a suite.json recording base, with the count an earlier run
+// that emitted one task leaves. The directory name holds glob characters.
+func suiteWith(t *testing.T, base string) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "suite[1]*")
+	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The filter leaves this run nothing to emit, so the old tasks all stay.
-	cfg := mineConfig{Repo: buildUnreadAssetRepo(t), Out: out, Since: "2030-01-01", BaseImage: pinnedA}
-	w := mineWarnings(t, cfg)
-	if len(w) != 1 || !strings.Contains(w[0], "mined without a pinned image") || !strings.Contains(w[0], pinnedA) || strings.Contains(w[0], "records base image") {
-		t.Errorf("re-mine of an unpinned suite printed %q, want one warning saying so and naming %s", w, pinnedA)
+	m := &suiteManifest{Schema: manifestSchema, BaseImage: base, Totals: map[string]int{"emitted": 1}}
+	if err := m.save(out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestRemineWarnsOnUnpinnedSuite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go build subprocesses")
+	}
+	repo := buildUnreadAssetRepo(t)
+	for name, probe := range map[string]bool{"as mined": false, "after a probe": true} {
+		t.Run(name, func(t *testing.T) {
+			// A suite from a build that did not pin: a task and no base_image.
+			out := suiteWith(t, "")
+			writeRVTask(t, out, "task-a", &Meta{Schema: metaSchema, InstanceID: "task-a", Base: testSHA, Fix: testSHA})
+			if probe {
+				mineWarnings(t, mineConfig{Repo: repo, Out: out, ProbeOnly: true})
+			}
+			// The filter leaves this run nothing to emit, so the old task stays.
+			w := mineWarnings(t, mineConfig{Repo: repo, Out: out, Since: "2030-01-01", BaseImage: pinnedA})
+			if len(w) != 1 || !strings.Contains(w[0], "mined without a pinned image") || !strings.Contains(w[0], pinnedA) || strings.Contains(w[0], "records base image") {
+				t.Errorf("re-mine of an unpinned suite printed %q, want one warning saying so and naming %s", w, pinnedA)
+			}
+		})
+	}
+}
+
+func TestRemineDoesNotWarnWhenNoTaskIsLeft(t *testing.T) {
+	repo := buildUnreadAssetRepo(t)
+	for name, base := range map[string]string{"another image recorded": pinnedB, "no image recorded": ""} {
+		t.Run(name, func(t *testing.T) {
+			out := suiteWith(t, base)
+			// Neither of these is a task.
+			writeTree(t, out, map[string]string{"results.json": "[]", "notes/readme.txt": "x\n"})
+			w := mineWarnings(t, mineConfig{Repo: repo, Out: out, Since: "2030-01-01", BaseImage: pinnedA})
+			if len(w) != 0 {
+				t.Errorf("warned with no task left: %q", w)
+			}
+			if got := recordedBaseImage(t, out); got != pinnedA {
+				t.Errorf("base_image = %q, want %q", got, pinnedA)
+			}
+		})
 	}
 }
 
