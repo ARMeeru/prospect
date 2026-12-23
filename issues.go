@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -196,10 +197,16 @@ func runIssues(root, repo string) error {
 		dir, meta := t.dir, t.meta
 		cls := "change-spec"
 		newInstr := ""
+		// deleak only saw the commit text. If it hasn't run yet, it will check
+		// the issue text itself.
+		deleaked := slices.Contains(meta.StagesRun, "deleak")
 		if body, err := fetchPRBody(repo, meta.PR); err == nil {
 			for _, num := range linkedIssues(body, repo) {
 				if iss, err := fetchIssue(repo, num); err == nil && len(strings.TrimSpace(iss.body)) > 40 {
 					text := strings.TrimSpace(strings.ReplaceAll(iss.body, "\r\n", "\n"))
+					if deleaked {
+						text = stripDirectives(text)
+					}
 					newInstr = fmt.Sprintf("# %s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nYour work will be validated by hidden verification tests. Do not add tests.\n",
 						iss.title, repoDisplayName(root), cutBody(text, issueBodyLimit))
 					cls = "bug-report"
@@ -213,8 +220,12 @@ func runIssues(root, repo string) error {
 		}
 
 		if newInstr != "" {
-			if err := os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(stripControl(newInstr)), 0o644); err != nil {
+			newInstr = stripControl(newInstr)
+			if err := os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(newInstr), 0o644); err != nil {
 				return err
+			}
+			if deleaked {
+				nominateLeaks(&meta, newInstr)
 			}
 		}
 		classCounts[cls]++

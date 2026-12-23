@@ -169,22 +169,12 @@ func runDeleak(root, repo, repoName string) error {
 			instrText = newInstr
 		}
 
-		// nomination flag: symbol mention OR mechanism verb
-		lower := strings.ToLower(instrText)
-		var hits []string
-		for _, s := range symbols {
-			if strings.Contains(lower, strings.ToLower(s)) {
-				hits = append(hits, s)
-			}
+		// Keep the class when issues ran first or someone set it by hand.
+		if meta.InstructionClass == "" {
+			meta.InstructionClass = "unclassified"
 		}
-		verbs := mechanismVerbRe.FindAllString(instrText, -1)
-		verbHit := len(verbs) > 0
-
-		meta.InstructionClass = "unclassified"
-		meta.LeakFlag = len(hits) > 0 || verbHit
-		meta.LeakSymbols = hits
-		meta.LeakVerbs = verbs
 		meta.ChangedSymbols = symbols
+		nominateLeaks(&meta, instrText)
 		meta.StagesRun = addStage(meta.StagesRun, "deleak")
 		if err := saveMeta(dir, meta); err != nil {
 			return err
@@ -192,16 +182,16 @@ func runDeleak(root, repo, repoName string) error {
 
 		flag := "-"
 		reason := ""
-		if len(hits) > 0 {
+		if len(meta.LeakSymbols) > 0 {
 			flag = "FLAG"
-			reason = "symbols: " + strings.Join(hits, ",")
+			reason = "symbols: " + strings.Join(meta.LeakSymbols, ",")
 		}
-		if verbHit {
+		if len(meta.LeakVerbs) > 0 {
 			flag = "FLAG"
 			if reason != "" {
 				reason += "; "
 			}
-			reason += "verbs: " + strings.Join(lowercaseUnique(verbs), ",")
+			reason += "verbs: " + strings.Join(lowercaseUnique(meta.LeakVerbs), ",")
 		}
 		if flag == "FLAG" {
 			flaggedCount++
@@ -214,6 +204,20 @@ func runDeleak(root, repo, repoName string) error {
 	recordStage(root, "deleak", "ok", "", map[string]int{"instances": len(tasks), "flagged": flaggedCount})
 	fmt.Println("\nclassify each FLAG row by hand: change-spec (names the change) vs bug-report (names the behavior); set instruction_class in meta.json + task.toml accordingly.")
 	return nil
+}
+
+// nominateLeaks sets the leak fields from the instruction: it is flagged if it
+// names one of meta.ChangedSymbols or uses a mechanism verb.
+func nominateLeaks(meta *Meta, instruction string) {
+	lower := strings.ToLower(instruction)
+	meta.LeakSymbols = nil
+	for _, s := range meta.ChangedSymbols {
+		if strings.Contains(lower, strings.ToLower(s)) {
+			meta.LeakSymbols = append(meta.LeakSymbols, s)
+		}
+	}
+	meta.LeakVerbs = mechanismVerbRe.FindAllString(instruction, -1)
+	meta.LeakFlag = len(meta.LeakSymbols) > 0 || len(meta.LeakVerbs) > 0
 }
 
 func lowercaseUnique(xs []string) []string {
