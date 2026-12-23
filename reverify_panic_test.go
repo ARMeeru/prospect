@@ -32,7 +32,8 @@ func failsBothWays(name string) soloReply {
 	return r
 }
 
-var soloNameRe = regexp.MustCompile(`-run '\^\((\w+)\)\$'`)
+// Go names may hold any letter or digit, which \w doesn't cover.
+var soloNameRe = regexp.MustCompile(`-run '\^\(([\p{L}\p{N}_]+)\)\$'`)
 
 // scriptedSolo answers each solo run by the one test its script selects and
 // records those names.
@@ -82,6 +83,7 @@ func TestReverifyPanicWitness(t *testing.T) {
 		tests       []string
 		basePassing []string
 		pattern     string // -run pattern of test.sh; all of tests when empty
+		testSh      string // the whole test.sh, when not the emitted form
 		trials      []scriptedTrialResult
 		solo        map[string]soloReply
 		verdict     string
@@ -282,6 +284,34 @@ func TestReverifyPanicWitness(t *testing.T) {
 			notes:   []string{"missing witness for TestB"},
 		},
 		{
+			name:    "test.sh quotes its -run pattern differently",
+			tests:   ab,
+			testSh:  strings.ReplaceAll(testShFor("^(TestA|TestB)$"), "'", `"`),
+			trials:  base(panicLog),
+			verdict: "discard",
+			note:    missingB,
+		},
+		{
+			name:  "panic only in the log of the run with the fix",
+			tests: ab,
+			trials: []scriptedTrialResult{{
+				base: "0", fix: "0",
+				baseLog: "--- FAIL: TestA (0.00s)\nFAIL\n",
+				fixLog:  "panic: boom\n\n" + trace,
+			}},
+			verdict: "discard",
+			note:    missingB,
+		},
+		{
+			name:    "test names outside ASCII",
+			tests:   []string{"TestA", "TestÜber", "Test世界"},
+			trials:  base(panicLog),
+			solo:    map[string]soloReply{"TestÜber": failsAlone("TestÜber"), "Test世界": failsAlone("Test世界")},
+			verdict: "container-verified",
+			ran:     []string{"TestÜber", "Test世界", "TestÜber", "Test世界", "TestÜber", "Test世界"},
+			note:    "witness from solo base run: TestÜber, Test世界",
+		},
+		{
 			name:    "panic only in the second trial",
 			tests:   ab,
 			trials:  []scriptedTrialResult{clean, witnessTrial(panicLog), clean},
@@ -316,7 +346,11 @@ func TestReverifyPanicWitness(t *testing.T) {
 			if pattern == "" {
 				pattern = "^(" + strings.Join(tc.tests, "|") + ")$"
 			}
-			writeTree(t, dir, map[string]string{"tests/test.sh": testShFor(pattern)})
+			testSh := tc.testSh
+			if testSh == "" {
+				testSh = testShFor(pattern)
+			}
+			writeTree(t, dir, map[string]string{"tests/test.sh": testSh})
 			calls := 0
 			var ran []string
 			installRVStub(t, rvStub{
