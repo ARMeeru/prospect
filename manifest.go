@@ -35,8 +35,11 @@ type suiteManifest struct {
 	Limit    int               `json:"limit,omitempty"`
 	Public   bool              `json:"public"`
 	Env      map[string]string `json:"env,omitempty"`
-	Stages   []stageRecord     `json:"stages"`
-	Totals   map[string]int    `json:"totals,omitempty"`
+	// BaseImage is the FROM reference the latest mine run gave its tasks.
+	// Suites from builds that did not pin it stay without one.
+	BaseImage string         `json:"base_image,omitempty"`
+	Stages    []stageRecord  `json:"stages"`
+	Totals    map[string]int `json:"totals,omitempty"`
 }
 
 // mine replaces each task directory, so only the top-level entries need
@@ -110,6 +113,21 @@ func isTaskDir(dir string) bool {
 		}
 	}
 	return false
+}
+
+// holdsTask reports whether a top-level entry of root is a task. It lists the
+// directory rather than globbing it, since a path may hold [ or *.
+func holdsTask(root string) (bool, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		if isTaskDir(filepath.Join(root, e.Name())) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // loadManifest reads suite.json under root; (nil, nil) when absent.

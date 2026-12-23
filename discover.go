@@ -33,6 +33,7 @@ type candidate struct {
 	// are graded as regression guards.
 	BasePassing  []string
 	VerifierLint []string // test files flagged for message-text assertions
+	BaseImage    string   // the Dockerfile's FROM reference, set by mine
 	// status fields
 	compiles   bool
 	beforePass bool // behavioral result on base (want false)

@@ -22,6 +22,8 @@ type buildConfig struct {
 	IssueRepo string
 	// AllowHostExec is passed to mine; see mineConfig.
 	AllowHostExec bool
+	// BaseImage is passed to mine; see mineConfig.
+	BaseImage string
 }
 
 // runBuild executes mine → reverify → deleak → issues → dedup, recording
@@ -88,7 +90,7 @@ func runBuild(cfg buildConfig) error {
 		var err error
 		switch name {
 		case "mine":
-			err = mine(mineConfig{Repo: repo, Since: cfg.Since, Limit: cfg.Limit, Out: out, Env: cfg.Env, AllowHostExec: cfg.AllowHostExec})
+			err = mine(mineConfig{Repo: repo, Since: cfg.Since, Limit: cfg.Limit, Out: out, Env: cfg.Env, AllowHostExec: cfg.AllowHostExec, BaseImage: cfg.BaseImage})
 		case "reverify":
 			if dockerOK() != nil {
 				skipStage(name, "docker unavailable")

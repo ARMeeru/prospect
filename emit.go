@@ -67,7 +67,8 @@ func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv 
 
 	// environment: Dockerfile + base-commit snapshot
 	var df strings.Builder
-	df.WriteString("FROM golang:1.26-alpine\nRUN apk add --no-cache git bash build-base\nWORKDIR /app\nCOPY repo/ ./\nRUN go mod download || true\n")
+	fmt.Fprintf(&df, "FROM %s\n", cand.BaseImage)
+	df.WriteString("RUN apk add --no-cache git bash build-base\nWORKDIR /app\nCOPY repo/ ./\nRUN go mod download || true\n")
 	for _, k := range sortedKeys(finalEnv) {
 		df.WriteString(dockerEnvLine(k, finalEnv[k]))
 	}

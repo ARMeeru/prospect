@@ -30,7 +30,7 @@ Two honesty notes on these numbers. First, instances that share reference tests 
 ```bash
 go build -o prospect .
 ./prospect build /path/to/repo --out ./suite --allow-host-exec   # mine, reverify, deleak, dedup
-./prospect mine /path/to/repo --out ./mined --allow-host-exec [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...]
+./prospect mine /path/to/repo --out ./mined --allow-host-exec [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...] [--base-image-digest sha256:...]
 ./prospect reverify ./mined --jobs 2          # re-verify emitted artifacts in their containers
 ./prospect deleak ./mined --repo /path/to/repo --name repo  # strip test-authoring directives, flag leak suspects
 ./prospect issues ./mined --issue-repo OWNER/REPO  # rewrite instructions from linked GitHub issues
@@ -41,6 +41,8 @@ go build -o prospect .
 ```
 
 `--env` values are written in plain text to every task (`task.toml`, Dockerfile) and to `suite.json`. A secret passed this way ships with every copy of the suite.
+
+Every task builds from `golang:1.26-alpine`, pinned by digest when the suite is mined. `mine` and `build` ask Docker Hub for the current digest and record the full reference in `suite.json` as `base_image`. If the lookup fails they stop before writing any task. `--base-image-digest sha256:...` skips the lookup and uses the digest you give. To move a suite to a newer image, mine it again into an empty directory: a task that the new run does not emit keeps its old `FROM` line. Suites mined before pinning stay unpinned. The packages installed with `apk add` are not pinned, so their versions can still differ between two builds.
 
 `build` skips the issues stage unless you pass `--issue-repo OWNER/REPO`. The standalone `issues` command requires the same flag. Choose the repository yourself. Both commands use your `gh` login on github.com and check the task sources against that repository before fetching PRs and issues. Issue text becomes part of the suite, so review it before sharing.
 

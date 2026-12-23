@@ -21,6 +21,9 @@ type mineConfig struct {
 	// AllowHostExec confirms that the user trusts the repository: mine builds
 	// and runs its tests on this machine, as the user, with the user's env.
 	AllowHostExec bool
+	// BaseImage is the full image reference for the tasks' FROM line. When
+	// empty, mine asks Docker Hub for the current digest of baseImageTag.
+	BaseImage string
 }
 
 // errHostExec is returned when mine is asked to run without AllowHostExec.
@@ -58,6 +61,14 @@ func mine(cfg mineConfig) error {
 	}
 	if _, err := git(repo, "rev-parse", "HEAD"); err != nil {
 		return fmt.Errorf("not a git repo: %s", cfg.Repo)
+	}
+	// Look up the base image before anything is emitted or written, so that a
+	// failure leaves nothing behind. A probe emits no tasks and needs none.
+	baseImage := cfg.BaseImage
+	if baseImage == "" && !cfg.ProbeOnly {
+		if baseImage, err = resolveBaseImage(); err != nil {
+			return fmt.Errorf("resolve %s: %w; to skip the lookup, pass its digest with --base-image-digest sha256:...", baseImageTag, err)
+		}
 	}
 	repoName := filepath.Base(repo)
 	repoURL := publicRepoURL(strings.TrimSpace(must(git(repo, "config", "--get", "remote.origin.url"))))
@@ -126,6 +137,24 @@ func mine(cfg mineConfig) error {
 		mf = &suiteManifest{}
 	}
 	mf.Schema = manifestSchema
+	if !cfg.ProbeOnly {
+		// Only a task already here can keep an old FROM line, so look before
+		// this run emits any. Without a base_image, an earlier run did not pin or
+		// stopped before it saved suite.json.
+		earlier, err := holdsTask(cfg.Out)
+		if err != nil {
+			return err
+		}
+		if earlier && mf.BaseImage != baseImage {
+			// Quoted: suite.json may come from someone else.
+			was := fmt.Sprintf("suite.json records base image %.100q", mf.BaseImage)
+			if mf.BaseImage == "" {
+				was = "no base image is recorded for the tasks already here"
+			}
+			fmt.Printf("warning: %s and this run uses %s; tasks this run does not emit again keep their old FROM line\n", was, baseImage)
+		}
+		mf.BaseImage = baseImage
+	}
 	mf.RepoName = repoName
 	mf.RepoURL = repoURL
 	mf.RepoPath = repo
@@ -202,6 +231,7 @@ func mine(cfg mineConfig) error {
 			row.Verified = !row.BeforeOK && row.AfterOK
 			if row.Verified {
 				verified++
+				cand.BaseImage = baseImage
 				path, err := emitTask(cfg.Out, repo, repoName, repoURL, *cand, finalEnv)
 				if err != nil {
 					fmt.Printf("  emit failed: %v\n", err)
