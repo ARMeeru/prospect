@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +40,127 @@ func issueFixture(t *testing.T, root, task, slug string) string {
 	mustWrite(t, filepath.Join(dir, "task.toml"), "source = \"https://github.com/"+slug+"/pull/7\"\n[task]\n")
 	mustWrite(t, filepath.Join(dir, "instruction.md"), "original")
 	return dir
+}
+
+// apiGH is fakeIssueGH answering with these objects, keyed by their path under
+// repos/team/project/. It returns the call log.
+func apiGH(t *testing.T, objects map[string]any) string {
+	t.Helper()
+	log := fakeIssueGH(t)
+	bin := filepath.Dir(log)
+	for path, object := range objects {
+		raw, err := json.Marshal(object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, filepath.Join(bin, strings.ReplaceAll("repos/team/project/"+path, "/", "_")), string(raw))
+	}
+	mustWrite(t, filepath.Join(bin, "gh"), "#!/bin/sh\necho \"$*\" >> \"$CALLS\"\nexec cat \""+bin+"/$(echo \"$4\" | tr / _)\"\n")
+	return log
+}
+
+// linkedInstruction runs the issues stage on one task whose pull request has
+// prBody, and returns the instruction and the gh calls. #12 and #13 are issues,
+// #5 is a pull request and #6 is an issue with too little text to use.
+func linkedInstruction(t *testing.T, prBody string) (string, string) {
+	t.Helper()
+	issue := func(num int) map[string]any {
+		return map[string]any{"title": fmt.Sprintf("Issue %d", num), "body": fmt.Sprintf("The text of issue %d, long enough to serve as an instruction.", num)}
+	}
+	pull := issue(5)
+	pull["pull_request"] = map[string]any{"url": "https://api.github.com/repos/team/project/pulls/5"}
+	short := issue(6)
+	short["body"] = "Too short."
+	log := apiGH(t, map[string]any{
+		"pulls/7":   map[string]any{"body": prBody},
+		"issues/5":  pull,
+		"issues/6":  short,
+		"issues/12": issue(12),
+		"issues/13": issue(13),
+		// The number in the real line of TestIssuesLinkedIssue.
+		"issues/3056": issue(3056),
+	})
+	root := t.TempDir()
+	dir := issueFixture(t, root, "a", "team/project")
+	if err := runIssues(root, "team/project"); err != nil {
+		t.Fatal(err)
+	}
+	return mustRead(t, filepath.Join(dir, "instruction.md")), mustRead(t, log)
+}
+
+// Only GitHub's closing syntax, naming this repository, links an issue.
+func TestIssuesLinkedIssue(t *testing.T) {
+	cases := map[string]int{
+		"Fixes #12":                     12,
+		"fixes: #12":                    12,
+		"  Closes #12.":                 12,
+		"FIXES   #12":                   12,
+		"Fixes #12 and #13.":            12,
+		"Summary.\r\n\r\nFixes #12\r\n": 12,
+		"Fixes team/project#12":         12,
+		"Fixes Team/Project#12":         12,
+		"Fixes https://github.com/team/project/issues/12":                  12,
+		"Closes: https://github.com/Team/Project/issues/12#issuecomment-1": 12,
+
+		// labstack/echo#3260: the issue it took this number for was a pull
+		// request, and the line doesn't link it either way.
+		"Fixes: no open issue; sibling of #3056 (case-insensitive matching) and": 0,
+		"Fixes the panic reported in #12":                                        0,
+		"This PR fixes #12":                                                      0,
+		"Prefixes #12":                                                           0,
+		"Fixes\n#12":                                                             0,
+		"Fixes#12":                                                               0,
+		"Fixes #12abc":                                                           0,
+		"Fixes other/project#12":                                                 0,
+		"Fixes team/other#12":                                                    0,
+		"Fixes project#12":                                                       0,
+		"Fixes x/team/project#12":                                                0,
+		"Fixes https://github.com/other/project/issues/12":                       0,
+		"Fixes https://example.com/team/project/issues/12":                       0,
+		"Fixes https://github.com/team/project/discussions/12":                   0,
+
+		// A later closing line is tried when an earlier one gives no issue.
+		"Fixes other/project#12\nCloses #13": 13,
+		"Fixes #5\nFixes #12":                12,
+		"Fixes #6\nFixes #12":                12,
+		"Fixes #99\nFixes #12":               12,
+		"Fixes #12\nFixes #13":               12,
+	}
+	for _, keyword := range []string{"close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved"} {
+		cases[keyword+" #13"] = 13
+	}
+	for body, want := range cases {
+		t.Run(fmt.Sprintf("%q", body), func(t *testing.T) {
+			got, calls := linkedInstruction(t, body)
+			if want == 0 {
+				if got != "original" {
+					t.Errorf("instruction = %q, want it left alone; gh calls:\n%s", got, calls)
+				}
+			} else if !strings.HasPrefix(got, fmt.Sprintf("# Issue %d\n", want)) {
+				t.Errorf("instruction = %q, want issue #%d; gh calls:\n%s", got, want, calls)
+			}
+		})
+	}
+}
+
+// The issues endpoint also returns pull requests, which describe a change and
+// not a symptom.
+func TestIssuesSkipPullRequest(t *testing.T) {
+	got, calls := linkedInstruction(t, "Fixes #5")
+	if got != "original" {
+		t.Errorf("instruction = %q, want it left alone", got)
+	}
+	if !strings.Contains(calls, "repos/team/project/issues/5\n") {
+		t.Errorf("#5 was not looked up, so this shows nothing; gh calls:\n%s", calls)
+	}
+}
+
+// A number in another repository is not looked up in this one.
+func TestIssuesIgnoreOtherRepository(t *testing.T) {
+	_, calls := linkedInstruction(t, "Fixes other/project#12")
+	if strings.Contains(calls, "/issues/") {
+		t.Errorf("looked up another repository's number:\n%s", calls)
+	}
 }
 
 func TestIssuesRequireExplicitRepo(t *testing.T) {

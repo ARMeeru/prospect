@@ -32,7 +32,21 @@ func execGH(args ...string) ([]byte, error) {
 //   bug-report   — instruction from a linked issue
 //   change-spec  — instruction remains the fix commit's own narration
 
-var fixesRe = regexp.MustCompile(`(?im)^\s*(?:fixes|fix|closes|close|resolves|resolve)\b[^#\n]*#(\d+)`)
+// fixesRe matches a line starting with GitHub's closing syntax: a keyword, an
+// optional colon, then the issue as #N, OWNER/REPO#N or its URL.
+var fixesRe = regexp.MustCompile(`(?im)^\s*(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?[ \t]+(?:https://github\.com/([^/\s]+/[^/\s]+)/issues/|([^/\s#]+/[^/\s#]+)?#)(\d+)\b`)
+
+// linkedIssues returns the numbers that body's closing lines give for issues of
+// repo, in order. A reference to another repository is left out.
+func linkedIssues(body, repo string) []int {
+	var nums []int
+	for _, m := range fixesRe.FindAllStringSubmatch(body, -1) {
+		if named := m[1] + m[2]; named == "" || strings.EqualFold(named, repo) {
+			nums = append(nums, atoi(m[3]))
+		}
+	}
+	return nums
+}
 
 var issueRepoRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+$`)
 var sourceRe = regexp.MustCompile(`(?m)^source = "([^"]+)"`)
@@ -65,11 +79,16 @@ func fetchIssue(slug string, num int) (issueInfo, error) {
 		return issueInfo{}, err
 	}
 	var r struct {
-		Title string `json:"title"`
-		Body  string `json:"body"`
+		Title       string    `json:"title"`
+		Body        string    `json:"body"`
+		PullRequest *struct{} `json:"pull_request"`
 	}
 	if err := json.Unmarshal(out, &r); err != nil {
 		return issueInfo{}, err
+	}
+	// The issues endpoint returns pull requests too.
+	if r.PullRequest != nil {
+		return issueInfo{}, fmt.Errorf("%s#%d is a pull request", slug, num)
 	}
 	return issueInfo{title: r.Title, body: r.Body}, nil
 }
@@ -182,13 +201,13 @@ func runIssues(root, repo string) error {
 		cls := "change-spec"
 		newInstr := ""
 		if body, err := fetchPRBody(repo, meta.PR); err == nil {
-			if m := fixesRe.FindStringSubmatch(body); m != nil {
-				num := atoi(m[1])
+			for _, num := range linkedIssues(body, repo) {
 				if iss, err := fetchIssue(repo, num); err == nil && len(strings.TrimSpace(iss.body)) > 40 {
 					newInstr = fmt.Sprintf("# %s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nYour work will be validated by hidden verification tests. Do not add tests.\n",
 						iss.title, repoDisplayName(root), trimBody(iss.body, 1500))
 					cls = "bug-report"
 					fmt.Printf("bug-report   | %s (issue #%d)\n", printable(filepath.Base(dir)), num)
+					break
 				}
 			}
 		}
