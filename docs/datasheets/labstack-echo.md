@@ -48,26 +48,98 @@ The clusters are uneven: 17 of the 47 instances share one cluster and 6 share an
 
 ## Known problems
 
-18 of the 47 instructions are only the commit title plus the standard boilerplate, so the agent has to guess what the tests expect ([#11](https://github.com/ARMeeru/prospect/issues/11)). Five instructions (`fix-pr3244`, `fix-pr3245`, `fix-pr3246`, `fix-pr3252` and `fix-pr3261`) are partly in Chinese, and for the first three the title is all there is. The leak checks flag 20 instructions that name a changed function or use a verb such as `bind` or `inline`; nobody has classified those by hand. Ten tasks without a pull request number are marked `unclassified`, although their instruction is the commit text ([#84](https://github.com/ARMeeru/prospect/issues/84)).
+Some tests ask for more than the instruction says; those tasks are listed under [Instructions and hidden tests](#instructions-and-hidden-tests). 18 of the 47 instructions are only the commit title plus the standard boilerplate. Five instructions (`fix-pr3244`, `fix-pr3245`, `fix-pr3246`, `fix-pr3252` and `fix-pr3261`) are partly in Chinese, and for the first three the title is all there is. The leak checks flag 20 instructions that name a changed function or use a verb such as `bind` or `inline`; nobody has classified those by hand. Ten tasks without a pull request number are marked `unclassified`, although their instruction is the commit text ([#84](https://github.com/ARMeeru/prospect/issues/84)).
 
-Suvarna Sanapathi reviewed the first 16 tasks with taskvet on 2026-12-12 and audited a rebuild of them again on 2026-12-18. Their tests and reference solutions are byte for byte the same in this suite, so the findings below still apply. The instructions of `fix-pr3005` and `fix-pr3006` have changed since then: they now have the text of the linked issue. Each finding was re-checked at the time by running the task in its container or by reading its tests. Nobody has reviewed the other 31 tasks this way. The last two rows came up when two models tried five of those 31.
+Suvarna Sanapathi reviewed the first 16 tasks with taskvet on 2026-12-12 and audited a rebuild of them again on 2026-12-18. Their tests and reference solutions are byte for byte the same in this suite, so the findings below still apply. The instructions of `fix-pr3005` and `fix-pr3006` have changed since then: they now have the text of the linked issue. Each finding was re-checked at the time by running the task in its container or by reading its tests. Nobody has reviewed the other 31 tasks this way.
 
 | task | problem | issues |
 |---|---|---|
 | `fix-pr0-security-static-middleware-fix-bowser-tr` | The `href` change at `middleware/static.go:125` has no test. Without it the graded test passes, but the subfolder link on `/assets` is `subfolder/` instead of `/assets/subfolder`. | [#45](https://github.com/ARMeeru/prospect/issues/45) |
-| `fix-pr2877-context-json-should-not-send-status-code` | The test wants the exact error text `... interface or unwrap to *echo.Response`, which the instruction doesn't give. | [#11](https://github.com/ARMeeru/prospect/issues/11) |
-| `fix-pr0-add-is-method` | The test expects `Is` to ignore the message and to match the `ErrNotFound` sentinel, which has a different type. The instruction says neither. | [#11](https://github.com/ARMeeru/prospect/issues/11) |
-| `fix-pr0-fix-proxy-panic-when-balancer-has-no-tar` | The test wants an `*echo.HTTPError` with status 502 and a call to `config.ErrorHandler`. Returning the existing `ErrBadGateway` fails. The instruction states neither. | [#11](https://github.com/ARMeeru/prospect/issues/11) |
 | `fix-pr3005-fix-binder-include-field-name-in-form-st` | One of the four wrap sites is tested. The changes at `bind.go` lines 253, 261 and 279 can be left out, one at a time or all together, and the errors on those paths then lose the field name. `%v` passes in place of `%w`. | [#45](https://github.com/ARMeeru/prospect/issues/45) |
 | `fix-pr0-fix-middleware-reset-contentlength-after` | Only a 2-byte body is tested, so setting Content-Length to 0 or 2 passes. | none |
 | `fix-pr0-implicitly-registered-group-routes-shoul` | `mw0Called` is set to true before the request, so its assert can't fail. Deleting the two implicit `RouteNotFound` registrations passes. `changed_symbols` names `newAddRouteError`, which the fix doesn't change. | [#12](https://github.com/ARMeeru/prospect/issues/12), [#45](https://github.com/ARMeeru/prospect/issues/45) |
-| `fix-pr2994-fix-middleware-proxy-append-realip-to-x-` | The test wants one `X-Forwarded-For` line joined with `, `, so a fix using `Header.Add` fails, and the instruction doesn't say which is wanted. | [#11](https://github.com/ARMeeru/prospect/issues/11) |
 | `fix-pr0-fill-c-request-pattern-field-with-route-` | Only a static path is tested, so setting `Pattern = URL.Path` passes. | none |
 | `fix-pr0-fix-time-of-check-time-of-use-bug-in-rat` | 3 of the 4 graded tests pass on the starting code. Graded tests run without `-race`, so the race test can't fail on a race. | none |
-| `fix-pr3222-fix-ip-handle-zoned-ipv6-proxy-peers-322` | The tests want the zone removed from the returned address (`fe80::1`, where the starting code returns `fe80::1%eth0`). The issue only asks for the client address from `X-Forwarded-For`. A fix that makes the issue's example pass still fails. | [#11](https://github.com/ARMeeru/prospect/issues/11) |
-| `fix-pr3239-fix-middleware-honor-accept-encoding-q-v` | One of the 12 graded tests is about `Accept-Encoding`, the subject of the issue. The others check things it doesn't mention, such as responses that are already compressed and `Content-Length`. A fix that gives the right result for every row of the issue's table still fails. | [#11](https://github.com/ARMeeru/prospect/issues/11) |
 
 The reviews also found leaked commit trailers, template placeholders, text cut out mid-sentence, a fixture that shipped only with the solution and graded benchmarks. Those are fixed in this suite ([#3](https://github.com/ARMeeru/prospect/issues/3), [#7](https://github.com/ARMeeru/prospect/issues/7), [#8](https://github.com/ARMeeru/prospect/issues/8), [#9](https://github.com/ARMeeru/prospect/issues/9)). The commit text in `fix-pr2994`, `fix-pr3023` and `fix-pr3133` is still shortened to 1200 bytes, now at the end of a sentence.
+
+## Instructions and hidden tests
+
+A correct fix for what the instruction asks can still fail if the hidden tests check something else. On 2026-12-23 two AI models, Claude Opus 5.6 and Claude Fable 5.2, each sorted all 47 tasks by the same written rule. Only assertions that fail on the starting code counted. A behaviour counted as described if it is in the instruction, follows from it for the same function and kind of input, or is settled by the code in the repository or by a standard the instruction names.
+
+They agreed on 43 tasks. The other four (`fix-pr0-fill-c-request-pattern-field-with-route-`, `fix-pr2994`, `fix-pr3184` and `fix-pr3223`) have the stricter verdict, after a fix that follows the instruction was run and failed.
+
+| group | tasks | clusters |
+|---|---|---|
+| described | 24 | 12 |
+| borderline: the most obvious fix passes, another reasonable one fails | 6 | 4 |
+| underspecified: the most obvious fix fails or has to guess | 17 | 12 |
+
+For each borderline and underspecified task, at least one fix that follows the instruction was run against the hidden tests, and it failed on a point listed here. The described group was sorted by reading only. Opus had already seen other models' results on five of the tasks, and Fable knew that `fix-pr3222` and `fix-pr3239` were suspect. In `fix-pr3129`, which is in the described group, treating every backslash as a slash fails an assertion that already passes on the starting code.
+
+Underspecified ([#11](https://github.com/ARMeeru/prospect/issues/11)):
+
+| task | what the tests want that the instruction doesn't say |
+|---|---|
+| `fix-pr0-add-is-method` | Match the `ErrNotFound` sentinel, which has a different type, and ignore the message. The instruction is only `add/Is_method`. |
+| `fix-pr0-fix-proxy-panic-when-balancer-has-no-tar` | Treat a target without a URL like a missing target, and answer 502 through `config.ErrorHandler`. |
+| `fix-pr0-security-static-middleware-fix-bowser-tr` | Put the request path in the links of the folder listing (`/assets/readme.md`, where the starting code has `readme.md`). |
+| `fix-pr2877-context-json-should-not-send-status-code` | The exact error text `... interface or unwrap to *echo.Response`. |
+| `fix-pr3087-fix-middleware-prevent-bodylimit-bypass-` | Reject a negative limit. |
+| `fix-pr3133-fix-router-share-route-syntax-across-rou` | `Remove` must refuse a path whose parameter name isn't the one registered for that method. |
+| `fix-pr3145-fix-bind-honor-openapi-date-date-time-an` | `date-time-local` must reject a timezone, but the issue asks to read it as RFC3339, which requires one. The tests also want a `date` format. |
+| `fix-pr3184-fix-commit-response-status-before-flushi` | Flush once when `Flush` itself triggers the `Before` callbacks. A plain deferred flush does it twice. |
+| `fix-pr3200-fix-preserve-v5-proxy-client-identity-af` | Work out the client IP once and reuse it for every retry. |
+| `fix-pr3211-fix-middleware-retain-partially-written-` | Return `io.ErrShortWrite` when a write is cut short without an error. |
+| `fix-pr3220-fix-middleware-harden-redirect-url-const` | Reject `%` in the host. The tests also keep a leading `//` in the path, which the `sanitizeURI()` call proposed in the issue removes. |
+| `fix-pr3221-fix-middleware-preserve-escaped-paths-in` | Keep escaped paths in forward mode too. The issue is about redirect mode. |
+| `fix-pr3222-fix-ip-handle-zoned-ipv6-proxy-peers-322` | Remove the zone from the returned address (`fe80::1`, where the starting code returns `fe80::1%eth0`). The issue only asks for the client address from `X-Forwarded-For`. |
+| `fix-pr3238-fix-bind-reject-unsupported-map-value-ty` | `Bind` must still read a JSON body after the path or query step returns the new error. |
+| `fix-pr3239-fix-middleware-honor-accept-encoding-q-v` | Handle responses that are already compressed, `Content-Length` and flushing. One of the 12 graded tests is about `Accept-Encoding`, the subject of the issue. |
+| `fix-pr3243-fix-commit-response-on-flush-pass-throug` | Clear `Content-Encoding`, `Content-Length` and `Content-Disposition` in the error handlers, and forward 1xx statuses without committing the response. |
+| `fix-pr3256-delay-the-jsonp-prefix-until-serializati` | Write nothing when the writer can't flush, and return `io.ErrShortWrite` when the prefix is cut short. |
+
+Borderline:
+
+| task | a reasonable fix that fails |
+|---|---|
+| `fix-pr0-fill-c-request-pattern-field-with-route-` | Setting `Pattern` in `Echo.serveHTTP`. The test calls the router directly. |
+| `fix-pr0-fix-time-of-check-time-of-use-bug-in-rat` | Moving `AllowN` under the lock but still reading the clock twice. |
+| `fix-pr2994-fix-middleware-proxy-append-realip-to-x-` | Using `Header.Get`, which returns only the first of several `X-Forwarded-For` lines. |
+| `fix-pr3210-fix-middleware-reject-negative-recover-s` | Checking the size before the package default is applied. |
+| `fix-pr3223-fix-bind-skip-empty-scalar-header-values` | Returning an error for a header without values. The issue asks which of the two is preferred. |
+| `fix-pr3261-fix-context-defer-stream-status-until-th` | Restoring `Content-Type` after a read error but not after a panic. |
+
+Described:
+
+- `fix-pr0-fix-middleware-reset-contentlength-after`
+- `fix-pr0-fix-rate-limiter-disallows-fractional-ra`
+- `fix-pr0-fix-static-preserve-matched-handler-404s`
+- `fix-pr0-handle-errors-in-body-dump-middleware`
+- `fix-pr0-implicitly-registered-group-routes-shoul`
+- `fix-pr3005-fix-binder-include-field-name-in-form-st`
+- `fix-pr3006-fix-middleware-static-don-t-double-unesc`
+- `fix-pr3023-perf-json-pooled-buffer-json-deserialize`
+- `fix-pr3056-fix-middleware-match-gzip-content-encodi`
+- `fix-pr3094-fix-rfc9457-do-not-mutate-a-shared-probl`
+- `fix-pr3113-fix-router-keep-escaped-colon-and-parame`
+- `fix-pr3129-static-harden-dot-segment-check-for-back`
+- `fix-pr3157-fix-router-grow-pathvalues-for-contexts-`
+- `fix-pr3160-fix-router-removing-a-route-with-a-custo`
+- `fix-pr3213-fix-bind-match-request-media-type-case-i`
+- `fix-pr3244-fix-bind-3244`
+- `fix-pr3245-fix-cors-3245`
+- `fix-pr3246-fix-rewrite-3246`
+- `fix-pr3247-fix-context-clear-pathvalues-backing-arr`
+- `fix-pr3250-fix-server-clone-tlsconfig-in-starttls-i`
+- `fix-pr3252-fix-context-clear-cached-query-parameter`
+- `fix-pr3260-fix-middleware-recognize-x-gzip-content-`
+- `fix-pr3270-fix-router-let-remove-handle-routenotfou`
+- `fix-pr3271-fix-router-list-head-in-allow-when-autoh`
+
+The bug-report tasks came out worst: 8 of the 11 are underspecified, most of them because the pull request went further than the issue. Of the 18 title-only tasks, 10 are described.
+
+All 47 tasks stay in the suite. When you report a score, give it for all 47 and for the 24 described tasks. The 24 fall into 12 clusters, which is too few to separate models that score close to each other.
 
 ## Contamination and leakage
 
