@@ -76,6 +76,35 @@ func TestCleanCommitBodyCut(t *testing.T) {
 	}
 }
 
+// A cut inside a code block would leave it open, and the text after the body
+// would read as code.
+func TestCleanCommitBodyCutInCode(t *testing.T) {
+	cases := map[string]struct {
+		body  string
+		limit int
+		want  string
+	}{
+		"open block":            {"Intro.\n\n```go\naaaa\nbbbb\ncccc\n```", 25, "Intro.\n\n```go\naaaa\nbbbb\n…\n```"},
+		"tildes":                {"~~~\naaaa\nbbbb\ncccc", 10, "~~~\naaaa\n…\n~~~"},
+		"cut on the closer":     {"```\naaaa\n```\nbbbb cccc dddd", 15, "```\naaaa\n```\n…"},
+		"after a closed block":  {"```\naaaa\n```\nbbbb cccc dddd", 23, "```\naaaa\n```\nbbbb cccc …"},
+		"longer closer":         {"```\naaaa\n`````\nbbbb cccc dddd", 25, "```\naaaa\n`````\nbbbb cccc …"},
+		"shorter fence inside":  {"````\n```\naaaa\nbbbb\ncccc", 19, "````\n```\naaaa\nbbbb\n…\n````"},
+		"other fence inside":    {"```\n~~~\naaaa\nbbbb\ncccc", 18, "```\n~~~\naaaa\nbbbb\n…\n```"},
+		"info string inside":    {"```\n```go\naaaa\nbbbb\ncccc", 20, "```\n```go\naaaa\nbbbb\n…\n```"},
+		"indented fence inside": {"```\n    ```\naaaa\nbbbb\ncccc", 22, "```\n    ```\naaaa\nbbbb\n…\n```"},
+		"block in a list":       {"1. Run:\n\n   ```\n   aaaa\n   bbbb", 25, "1. Run:\n\n   ```\n   aaaa\n   …\n   ```"},
+		"block opening a list":  {"- ```\n  aaaa\n  bbbb", 14, "- ```\n  aaaa\n  …\n  ```"},
+		"closed list block":     {"- ```\n  aaaa\n  ```\nbbbb cccc dddd", 30, "- ```\n  aaaa\n  ```\nbbbb cccc …"},
+		"backticks in a line":   {"```aaaa``` bbbb cccc dddd", 17, "```aaaa``` bbbb …"},
+	}
+	for name, c := range cases {
+		if got := cleanCommitBody(c.body, c.limit); got != c.want {
+			t.Errorf("%s: cleanCommitBody(%q, %d) = %q, want %q", name, c.body, c.limit, got, c.want)
+		}
+	}
+}
+
 // TestMineCleansInstruction mines a squash-merged fix whose body has a PR
 // template heading and a co-author trailer, and checks instruction.md.
 func TestMineCleansInstruction(t *testing.T) {
