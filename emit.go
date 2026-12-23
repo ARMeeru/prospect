@@ -331,9 +331,7 @@ var blankRunRe = regexp.MustCompile(`\n[ \t]*(?:\n[ \t]*)+\n`)
 
 // cleanCommitBody turns a fix commit body into instruction text: trailers,
 // squash separators and template placeholders are removed, and a body
-// longer than limit bytes is cut at the last sentence end, or failing that
-// the last line break or space, that keeps at least half of it, never
-// inside a character.
+// longer than limit bytes is cut by cutBody.
 func cleanCommitBody(body string, limit int) string {
 	s := strings.ReplaceAll(body, "\r\n", "\n")
 	s = htmlCommentRe.ReplaceAllString(s, "")
@@ -341,11 +339,59 @@ func cleanCommitBody(body string, limit int) string {
 	s = separatorRe.ReplaceAllString(s, "")
 	s = placeholderRe.ReplaceAllString(s, "")
 	s = blankRunRe.ReplaceAllString(s, "\n\n")
-	s = strings.TrimSpace(s)
+	return cutBody(strings.TrimSpace(s), limit)
+}
+
+// cutBody cuts s, if longer than limit bytes, at the last sentence end, or
+// failing that the last line break or space, that keeps at least half of it,
+// never inside a character. It marks the cut with an ellipsis and closes a code
+// block left open, so that text after s isn't read as code.
+func cutBody(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}
-	return strings.TrimSpace(s[:cutPoint(s, limit)]) + " …"
+	s = strings.TrimSpace(s[:cutPoint(s, limit)])
+	// The closing fence adds to the length, like the ellipsis.
+	fence, endsOnFence := openFence(s)
+	switch {
+	case fence != "":
+		// The ellipsis is indented like the fence, to stay in a list item.
+		indent := fence[:len(fence)-len(strings.TrimLeft(fence, " "))]
+		return s + "\n" + indent + "…\n" + fence
+	case endsOnFence:
+		// A closing fence with text after it no longer closes.
+		return s + "\n…"
+	}
+	return s + " …"
+}
+
+// fenceRe matches a code fence line: what precedes the fence (indentation, maybe
+// a list marker), the fence and the info string.
+var fenceRe = regexp.MustCompile("^([ \t]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$")
+
+// openFence returns the line that would close the code block s ends inside, or
+// "" if it ends outside one, and whether the last line of s is a fence.
+func openFence(s string) (closer string, endsOnFence bool) {
+	var indent int
+	var open string
+	for _, line := range strings.Split(s, "\n") {
+		m := fenceRe.FindStringSubmatch(line)
+		endsOnFence = false
+		switch {
+		case m == nil:
+		case open == "":
+			// A backtick in the info string makes it inline code instead.
+			if m[2][0] != '`' || !strings.Contains(m[3], "`") {
+				indent, open, endsOnFence = len(m[1]), m[2], true
+			}
+		case strings.HasPrefix(m[2], open) && strings.TrimSpace(m[3]) == "" && len(m[1]) <= indent+3:
+			open, endsOnFence = "", true
+		}
+	}
+	if open == "" {
+		return "", endsOnFence
+	}
+	return strings.Repeat(" ", indent) + open, endsOnFence
 }
 
 // cutPoint returns where to cut s so the result is at most limit bytes.

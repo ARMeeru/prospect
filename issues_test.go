@@ -163,6 +163,63 @@ func TestIssuesIgnoreOtherRepository(t *testing.T) {
 	}
 }
 
+// issueTextFor runs the issues stage on one task linked to an issue with this
+// body, and returns what the instruction keeps of it.
+func issueTextFor(t *testing.T, body string) string {
+	t.Helper()
+	apiGH(t, map[string]any{
+		"pulls/7":   map[string]any{"body": "Fixes #12"},
+		"issues/12": map[string]any{"title": "Long", "body": body},
+	})
+	root := t.TempDir()
+	dir := issueFixture(t, root, "a", "team/project")
+	if err := runIssues(root, "team/project"); err != nil {
+		t.Fatal(err)
+	}
+	got := mustRead(t, filepath.Join(dir, "instruction.md"))
+	_, got, start := strings.Cut(got, "in `/app`)\n\n")
+	got, end := strings.CutSuffix(got, "\n\nYour work will be validated by hidden verification tests. Do not add tests.\n")
+	if !start || !end {
+		t.Fatalf("instruction lost its frame: %q", mustRead(t, filepath.Join(dir, "instruction.md")))
+	}
+	return got
+}
+
+// The longest issue behind an Echo task is 3438 bytes, and a cut at 1500 lost
+// a requirement or left a code block open in five of them.
+func TestIssuesKeepWholeBody(t *testing.T) {
+	ordinary := strings.Repeat("A requirement of the fix.\n\n", 100) + "```go\n" + strings.Repeat("call()\n", 100) + "```\n\nThe last requirement."
+	// 8000 bytes once the line endings are normalized, more before.
+	atLimit := strings.Repeat("123456789\n", 799) + "1234567890"
+	for name, body := range map[string]string{"ordinary": ordinary, "at the limit": atLimit} {
+		t.Run(name, func(t *testing.T) {
+			if got := issueTextFor(t, "\r\n"+strings.ReplaceAll(body, "\n", "\r\n")+"\r\n"); got != body {
+				t.Errorf("kept %d of %d bytes, ending %q", len(got), len(body), got[max(0, len(got)-60):])
+			}
+		})
+	}
+}
+
+func TestIssuesCutLongBody(t *testing.T) {
+	// The cut lands in a pasted log, so the block is closed again. A line is 12
+	// bytes and 665 of them fit under 8000 after the 12 bytes before them.
+	log := "A log:\n\n```\n" + strings.Repeat("log-line-01\n", 700) + "```\n"
+	sentences := strings.Repeat("A full sentence. ", 500)
+	for name, c := range map[string]struct{ body, want string }{
+		"code block":    {log, "A log:\n\n```\n" + strings.Repeat("log-line-01\n", 665) + "…\n```"},
+		"sentence":      {sentences, strings.TrimSpace(strings.Repeat("A full sentence. ", 470)) + " …"},
+		"one byte over": {strings.Repeat("123456789\n", 800) + "1", strings.TrimSpace(strings.Repeat("123456789\n", 800)) + " …"},
+		// Three bytes each, so byte 8000 is inside a character.
+		"multi-byte": {strings.Repeat("界", 4000), strings.Repeat("界", 2666) + " …"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := issueTextFor(t, c.body); got != c.want {
+				t.Errorf("kept %d bytes, want %d; ending %q, want %q", len(got), len(c.want), got[max(0, len(got)-60):], c.want[len(c.want)-60:])
+			}
+		})
+	}
+}
+
 func TestIssuesRequireExplicitRepo(t *testing.T) {
 	for _, repo := range []string{"", "team/elsewhere", "team", "team/project/extra", "team/..", "team/project?x=1"} {
 		t.Run("repo="+repo, func(t *testing.T) {

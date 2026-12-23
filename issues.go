@@ -71,6 +71,10 @@ func isPRSource(source, repo string, pr int) bool {
 	return host == "github.com" && strings.EqualFold(got, fmt.Sprintf("/%s/pull/%d", repo, pr))
 }
 
+// issueBodyLimit is the most bytes of issue text an instruction keeps: a pasted
+// log shouldn't become the instruction.
+const issueBodyLimit = 8000
+
 type issueInfo struct{ title, body string }
 
 func fetchIssue(slug string, num int) (issueInfo, error) {
@@ -142,14 +146,6 @@ func printable(s string) string {
 	return b.String()
 }
 
-func trimBody(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) > n {
-		s = s[:n] + "…"
-	}
-	return s
-}
-
 func runIssues(root, repo string) error {
 	if err := validateIssueRepo(repo); err != nil {
 		return err
@@ -203,8 +199,9 @@ func runIssues(root, repo string) error {
 		if body, err := fetchPRBody(repo, meta.PR); err == nil {
 			for _, num := range linkedIssues(body, repo) {
 				if iss, err := fetchIssue(repo, num); err == nil && len(strings.TrimSpace(iss.body)) > 40 {
+					text := strings.TrimSpace(strings.ReplaceAll(iss.body, "\r\n", "\n"))
 					newInstr = fmt.Sprintf("# %s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nYour work will be validated by hidden verification tests. Do not add tests.\n",
-						iss.title, repoDisplayName(root), trimBody(iss.body, 1500))
+						iss.title, repoDisplayName(root), cutBody(text, issueBodyLimit))
 					cls = "bug-report"
 					fmt.Printf("bug-report   | %s (issue #%d)\n", printable(filepath.Base(dir)), num)
 					break
