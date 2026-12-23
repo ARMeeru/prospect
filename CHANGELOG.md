@@ -1,5 +1,21 @@
 # Changelog
 
+## [v0.2.0](https://github.com/ARMeeru/prospect/compare/v0.1.3...v0.2.0) - 2026-12-23
+
+### Features and improvements
+- feat(suite): record the prospect version in each stage record by @ARMeeru in https://github.com/ARMeeru/prospect/pull/62
+- feat(mine): pin the task base image by digest by @ARMeeru in https://github.com/ARMeeru/prospect/pull/66
+- feat(cli): add help and version, and say what a first run needs by @ARMeeru in https://github.com/ARMeeru/prospect/pull/68
+### Bug fixes
+- fix(reverify): verify a task when a panic hides its other tests by @ARMeeru in https://github.com/ARMeeru/prospect/pull/67
+- fix: escape text from suites and repositories in output and reports by @ARMeeru in https://github.com/ARMeeru/prospect/pull/69
+- fix(issues): use the right linked issue and keep its whole text by @ARMeeru in https://github.com/ARMeeru/prospect/pull/70
+- fix(score): refuse a folder with no trials by @ARMeeru in https://github.com/ARMeeru/prospect/pull/71
+### Documentation
+- docs(cli): say that --env values are stored in plain text by @ARMeeru in https://github.com/ARMeeru/prospect/pull/63
+- docs: hide the contributing note in the PR template by @ARMeeru in https://github.com/ARMeeru/prospect/pull/64
+- docs: add a quickstart and the rebuilt Echo results by @ARMeeru in https://github.com/ARMeeru/prospect/pull/72
+
 ## [v0.1.3](https://github.com/ARMeeru/prospect/compare/v0.1.2...v0.1.3) - 2026-12-22
 
 ### Security
