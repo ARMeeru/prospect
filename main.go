@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -68,6 +69,31 @@ func parseHoisted(fs *flag.FlagSet, args []string, valueFlags map[string]bool) [
 
 const envHelp = "test env var KEY=VALUE (repeatable); stored in plain text in every task and in suite.json, never pass a secret"
 
+const baseImageDigestHelp = "sha256:<64 hex> digest of golang:1.26-alpine to build tasks from; without it mine asks Docker Hub"
+
+// digestFlag is a --base-image-digest value. Parsing refuses anything that is
+// not a digest, an empty string included, before the command does any work.
+type digestFlag string
+
+func (d *digestFlag) String() string { return string(*d) }
+
+func (d *digestFlag) Set(v string) error {
+	if !isImageDigest(v) {
+		return errors.New("want sha256: followed by 64 lowercase hex characters")
+	}
+	*d = digestFlag(v)
+	return nil
+}
+
+// image returns the full reference for mineConfig.BaseImage, or "" when the
+// flag was not given.
+func (d digestFlag) image() string {
+	if d == "" {
+		return ""
+	}
+	return baseImageTag + "@" + string(d)
+}
+
 func cmdBuild(args []string) error {
 	fs := flag.NewFlagSet("build", flag.ExitOnError)
 	out := fs.String("out", "", "output directory for the task suite")
@@ -80,9 +106,11 @@ func cmdBuild(args []string) error {
 	allowHostExec := fs.Bool("allow-host-exec", false, "confirm the repo is trusted: mine runs its build and tests on this machine")
 	var envs kvList
 	fs.Var(&envs, "env", envHelp)
-	pos := parseHoisted(fs, args, map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "env": true, "issue-repo": true})
+	var baseDigest digestFlag
+	fs.Var(&baseDigest, "base-image-digest", baseImageDigestHelp)
+	pos := parseHoisted(fs, args, map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "env": true, "issue-repo": true, "base-image-digest": true})
 	if len(pos) < 1 || *out == "" {
-		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> --allow-host-exec [--since DATE] [--limit N] [--public] [--issue-repo OWNER/REPO] [--skip stage,...] [--env KEY=VALUE]...")
+		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> --allow-host-exec [--since DATE] [--limit N] [--public] [--issue-repo OWNER/REPO] [--skip stage,...] [--env KEY=VALUE]... [--base-image-digest sha256:...]")
 		os.Exit(2)
 	}
 	skips := map[string]bool{}
@@ -112,7 +140,7 @@ func cmdBuild(args []string) error {
 	return runBuild(buildConfig{
 		Repo: pos[0], Out: *out, Since: *since, Limit: *limit,
 		Public: *public, Skip: skips, Env: env, Jobs: *jobs, IssueRepo: *issueRepo,
-		AllowHostExec: *allowHostExec,
+		AllowHostExec: *allowHostExec, BaseImage: baseDigest.image(),
 	})
 }
 
@@ -126,7 +154,9 @@ func cmdMine(args []string) error {
 	allowHostExec := fs.Bool("allow-host-exec", false, "confirm the repo is trusted: mine runs its build and tests on this machine")
 	var envs kvList
 	fs.Var(&envs, "env", envHelp)
-	pos := parseHoisted(fs, args, map[string]bool{"since": true, "limit": true, "out": true, "env": true})
+	var baseDigest digestFlag
+	fs.Var(&baseDigest, "base-image-digest", baseImageDigestHelp)
+	pos := parseHoisted(fs, args, map[string]bool{"since": true, "limit": true, "out": true, "env": true, "base-image-digest": true})
 	if len(pos) < 1 {
 		fmt.Fprintln(os.Stderr, "error: repo path required")
 		os.Exit(2)
@@ -138,7 +168,7 @@ func cmdMine(args []string) error {
 	cfg := mineConfig{
 		Repo: pos[0], Since: *since, Limit: *limit, Out: *out,
 		Env: envFlags(envs), EmitUnverified: *emitUnverified, ProbeOnly: *probeOnly,
-		AllowHostExec: *allowHostExec,
+		AllowHostExec: *allowHostExec, BaseImage: baseDigest.image(),
 	}
 	return mine(cfg)
 }

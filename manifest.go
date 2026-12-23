@@ -35,8 +35,11 @@ type suiteManifest struct {
 	Limit    int               `json:"limit,omitempty"`
 	Public   bool              `json:"public"`
 	Env      map[string]string `json:"env,omitempty"`
-	Stages   []stageRecord     `json:"stages"`
-	Totals   map[string]int    `json:"totals,omitempty"`
+	// BaseImage is the FROM reference the latest mine run gave its tasks.
+	// Suites from builds that did not pin it stay without one.
+	BaseImage string         `json:"base_image,omitempty"`
+	Stages    []stageRecord  `json:"stages"`
+	Totals    map[string]int `json:"totals,omitempty"`
 }
 
 // mine replaces each task directory, so only the top-level entries need
