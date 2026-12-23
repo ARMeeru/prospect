@@ -139,7 +139,8 @@ func mine(cfg mineConfig) error {
 	mf.Schema = manifestSchema
 	if !cfg.ProbeOnly {
 		// Only a task already here can keep an old FROM line, so look before
-		// this run emits any. No base_image means an earlier run did not pin.
+		// this run emits any. Without a base_image, an earlier run did not pin or
+		// stopped before it saved suite.json.
 		earlier, err := holdsTask(cfg.Out)
 		if err != nil {
 			return err
@@ -147,7 +148,7 @@ func mine(cfg mineConfig) error {
 		if earlier && mf.BaseImage != baseImage {
 			was := "suite.json records base image " + mf.BaseImage
 			if mf.BaseImage == "" {
-				was = "this suite was mined without a pinned image"
+				was = "no base image is recorded for the tasks already here"
 			}
 			fmt.Printf("warning: %s and this run uses %s; tasks this run does not emit again keep their old FROM line\n", was, baseImage)
 		}

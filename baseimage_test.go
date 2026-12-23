@@ -467,7 +467,7 @@ func TestRemineWarnsOnUnpinnedSuite(t *testing.T) {
 			}
 			// The filter leaves this run nothing to emit, so the old task stays.
 			w := mineWarnings(t, mineConfig{Repo: repo, Out: out, Since: "2030-01-01", BaseImage: pinnedA})
-			if len(w) != 1 || !strings.Contains(w[0], "mined without a pinned image") || !strings.Contains(w[0], pinnedA) || strings.Contains(w[0], "records base image") {
+			if len(w) != 1 || !strings.Contains(w[0], "no base image is recorded") || !strings.Contains(w[0], pinnedA) || strings.Contains(w[0], "records base image") {
 				t.Errorf("re-mine of an unpinned suite printed %q, want one warning saying so and naming %s", w, pinnedA)
 			}
 		})
