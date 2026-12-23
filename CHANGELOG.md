@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.2.1](https://github.com/ARMeeru/prospect/compare/v0.2.0...v0.2.1) - 2026-12-23
+
+### Bug fixes
+- fix(mine): take the pull request number from the end of the subject by @ARMeeru in https://github.com/ARMeeru/prospect/pull/79
+- fix(issues): run the leak checks on linked issue text by @ARMeeru in https://github.com/ARMeeru/prospect/pull/80
+### Documentation
+- docs: say that the Echo tasks can't be downloaded yet by @ARMeeru in https://github.com/ARMeeru/prospect/pull/82
+### Maintenance
+- ci: run the README quickstart on Docker by @ARMeeru in https://github.com/ARMeeru/prospect/pull/77
+- ci: skip slow checks that a pull request can't affect by @ARMeeru in https://github.com/ARMeeru/prospect/pull/81
+
 ## [v0.2.0](https://github.com/ARMeeru/prospect/compare/v0.1.3...v0.2.0) - 2026-12-23
 
 ### Features and improvements
