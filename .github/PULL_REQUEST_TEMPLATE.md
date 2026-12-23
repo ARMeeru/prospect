@@ -1,3 +1,5 @@
+<!-- See CONTRIBUTING.md for what these sections mean: https://github.com/ARMeeru/prospect/blob/main/CONTRIBUTING.md -->
+
 ## What and why
 
 <!-- What this changes and why. Fixes #N if it fully fixes an issue, Refs #N if partly. An issue is optional for small fixes. -->
@@ -19,5 +21,3 @@
 ```
 
 </details>
-
-See [CONTRIBUTING.md](https://github.com/ARMeeru/prospect/blob/main/CONTRIBUTING.md) for what these mean.
