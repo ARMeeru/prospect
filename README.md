@@ -117,7 +117,7 @@ Two structural facts to keep in mind. The compile probe deliberately throws away
 
 Every test the fix adds is graded. Those that already pass on the old code can't show the fix happened; they stay as regression guards and are listed as `base_passing_tests` in `meta.json` and `results.json`. Graded tests run without `-race`. A race report depends on goroutine scheduling, so a task could pass one run and fail the next, and verification needs the same result on the host, in reverify and in every trial. Reverify runs three trials (five for concurrency-prone tasks) and marks a task `container-verified` only if the old code fails and the fix passes in every trial; mixed results are `flaky` and are not container-verified. Fixes that only a race-enabled run catches aren't measured.
 
-Bug-fix diagnosis tasks do exist here, but only for repos where contributors link issues in their PRs (`Fixes #N`); the instruction then comes from the issue text instead of the fix description. 12 of the 294 instances in the August survey are in that class, and 8 of the 47 in the current Echo suite. If your team adopts issue linkage, your own mined suite grows that class automatically.
+Bug-fix diagnosis tasks do exist here, but only for repos where contributors link issues in their PRs (`Fixes #N`); the instruction then comes from the issue text instead of the fix description. 12 of the 294 instances in the August survey are in that class, and 11 of the 47 in the current Echo suite. If your team adopts issue linkage, your own mined suite grows that class automatically.
 
 ## Caveats
 

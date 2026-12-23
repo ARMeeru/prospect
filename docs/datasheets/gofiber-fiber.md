@@ -30,7 +30,7 @@ Mined task instances for coding-agent evaluation, generated from the public fix 
 
 ## Contamination and leakage
 
-- Mined inside a post-cutoff window; contamination is a property of the model-instance pair, so base-commit dates are in each task's metadata for per-model windowing.
+- Mined inside a post-cutoff window; contamination is a property of the model-instance pair, so compare a model's cutoff with the date of each task's fix. `meta.json` has the commit IDs (`base` and `fix`), and the git history has their dates.
 - Source repo is public: instances are open-book by policy (`origin_visibility: public`). Default agent egress allows fetching the origin. Use for within-agent regression and pipeline work, not cross-vendor ranking.
 
 ## What the tasks are
