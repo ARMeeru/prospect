@@ -11,13 +11,12 @@ import (
 )
 
 type mineConfig struct {
-	Repo           string
-	Since          string
-	Limit          int
-	Out            string
-	Env            map[string]string
-	EmitUnverified bool
-	ProbeOnly      bool // discovery + compile probe only; no behavioral runs, no emission
+	Repo      string
+	Since     string
+	Limit     int
+	Out       string
+	Env       map[string]string
+	ProbeOnly bool // discovery + compile probe only; no behavioral runs, no emission
 	// AllowHostExec confirms that the user trusts the repository: mine builds
 	// and runs its tests on this machine, as the user, with the user's env.
 	AllowHostExec bool

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -107,5 +108,21 @@ func TestCLIVersion(t *testing.T) {
 		if exit != 0 || stderr != "" || stdout != "v9.8.7\n" {
 			t.Errorf("%s of v9.8.7: exit %d, stdout %q, stderr %q", arg, exit, stdout, stderr)
 		}
+	}
+}
+
+// TestCLIRefusesEmitUnverified covers a flag that was accepted and never read.
+func TestCLIRefusesEmitUnverified(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "suite")
+	stdout, stderr, exit := streams(t, cliCommand("mine", t.TempDir(), "--allow-host-exec", "--out", out, "--emit-unverified"))
+	if exit != 2 || stdout != "" || !strings.Contains(stderr, "flag provided but not defined: -emit-unverified") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want a usage error naming the flag", exit, stdout, stderr)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("mine created %s before refusing", out)
+	}
+	stdout, stderr, exit = streams(t, cliCommand("mine", "-h"))
+	if exit != 0 || !strings.Contains(stderr, "-probe-only") || strings.Contains(stdout+stderr, "emit-unverified") {
+		t.Errorf("mine -h: exit %d, stdout %q, stderr %q; want the flags without emit-unverified", exit, stdout, stderr)
 	}
 }

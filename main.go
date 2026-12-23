@@ -187,7 +187,6 @@ func cmdMine(args []string) error {
 	since := fs.String("since", "", "only commits after this date (YYYY-MM-DD)")
 	limit := fs.Int("limit", 0, "max test-touching commits to examine (0 = all)")
 	out := fs.String("out", "mined", "output directory for Harbor tasks")
-	emitUnverified := fs.Bool("emit-unverified", false, "also emit tasks that failed verification")
 	probeOnly := fs.Bool("probe-only", false, "discovery + compile probe only (funnel survey)")
 	allowHostExec := fs.Bool("allow-host-exec", false, "confirm the repo is trusted: mine runs its build and tests on this machine")
 	var envs kvList
@@ -205,7 +204,7 @@ func cmdMine(args []string) error {
 	}
 	cfg := mineConfig{
 		Repo: pos[0], Since: *since, Limit: *limit, Out: *out,
-		Env: envFlags(envs), EmitUnverified: *emitUnverified, ProbeOnly: *probeOnly,
+		Env: envFlags(envs), ProbeOnly: *probeOnly,
 		AllowHostExec: *allowHostExec, BaseImage: baseDigest.image(),
 	}
 	return mine(cfg)
