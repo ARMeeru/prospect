@@ -1,6 +1,6 @@
 # prospect
 
-Turns your repository's fix history into benchmark tasks for coding agents, saved in [Harbor](https://github.com/harbor-framework/harbor) format.
+Turns your Go repository's fix history into benchmark tasks for coding agents, saved in [Harbor](https://github.com/harbor-framework/harbor) format.
 
 Every merged commit that touched both source and tests is a small, self-contained proof of work: someone changed the code, added tests, and those tests pass. prospect walks that history, checks out the parent of each such commit, adds the tests the fix introduced, and keeps only the instances where those tests compile against the old code and actually fail on it. The fix itself becomes the reference solution. What comes out the other end is a Harbor task directory per fix, with instruction, environment, hidden tests, and reference patch, ready to run against any agent Harbor supports.
 
@@ -25,19 +25,38 @@ Public benchmarks tell you how agents do on someone else's tasks. That's useful 
 
 Two honesty notes on these numbers. First, instances that share reference tests measure the same thing, so they're clustered at analysis time; fiber's 203 instances are really about 24 independent observations. Second, every instance above passed mine's check on the host: the new tests compile against the old code, fail on it, and pass on the fix. That check looks only at the exit code of `go test`. Re-verification in containers also records a failure witness, a `--- FAIL` from a graded test on the old code, which rules out a build error but doesn't show why the test failed; the failure-witness caveat below covers what this misses. Container re-verification so far covers echo (16 of 16), pgx (30 of 31, one discarded) and a 24-instance sample of fiber; the [datasheets](docs/datasheets) have the details.
 
+## What you need
+
+| For | On your machine |
+|---|---|
+| installing prospect | Go 1.26 or newer |
+| `mine`, `build` | Go, git and tar |
+| `reverify` | Docker |
+| `deleak` | git |
+| `issues` (optional) | the GitHub CLI (`gh`), logged in |
+| running the tasks | [Harbor](https://github.com/harbor-framework/harbor) |
+
+`build` runs all the stages, and skips `reverify` or `issues` when Docker or `gh` isn't available. `mine` also uses Docker when the repository's GitHub Actions workflow declares service containers; without it, tests that need a service may stay unverified.
+
 ## Usage
 
 ```bash
-go build -o prospect .
-./prospect build /path/to/repo --out ./suite --allow-host-exec   # mine, reverify, deleak, dedup
-./prospect mine /path/to/repo --out ./mined --allow-host-exec [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...] [--base-image-digest sha256:...]
-./prospect reverify ./mined --jobs 2          # re-verify emitted artifacts in their containers
-./prospect deleak ./mined --repo /path/to/repo --name repo  # strip test-authoring directives, flag leak suspects
-./prospect issues ./mined --issue-repo OWNER/REPO  # rewrite instructions from linked GitHub issues
-./prospect dedup ./mined                       # cluster instances sharing reference tests
-./prospect score --suite ./suite SONNET=/jobs/a OPUS=/jobs/b  # cluster-weighted scorecard from Harbor job dirs
-./prospect migrate ./mined                     # lift schema-1 task metadata to schema 2
-./prospect audit <harbor-jobs-dir> --origin <repo-slug>  # leak audit for closed-book suites
+go install github.com/ARMeeru/prospect@latest  # installs into GOBIN, or $(go env GOPATH)/bin; put that on your PATH
+go build -o prospect .                         # or build from a checkout, and run it as ./prospect
+```
+
+`prospect help` lists the commands. Mining compiles and runs the repository's tests on your machine, as you, so only mine a repository you trust.
+
+```bash
+prospect build /path/to/repo --out ./suite --allow-host-exec   # mine, reverify, deleak, dedup
+prospect mine /path/to/repo --out ./mined --allow-host-exec [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...] [--base-image-digest sha256:...]
+prospect reverify ./mined --jobs 2          # re-verify emitted artifacts in their containers
+prospect deleak ./mined --repo /path/to/repo --name repo  # strip test-authoring directives, flag leak suspects
+prospect issues ./mined --issue-repo OWNER/REPO  # rewrite instructions from linked GitHub issues
+prospect dedup ./mined                       # cluster instances sharing reference tests
+prospect score --suite ./suite SONNET=/jobs/a OPUS=/jobs/b  # cluster-weighted scorecard from Harbor job dirs
+prospect migrate ./mined                     # lift schema-1 task metadata to schema 2
+prospect audit <harbor-jobs-dir> --origin <repo-slug>  # leak audit for closed-book suites
 ```
 
 `--env` values are written in plain text to every task (`task.toml`, Dockerfile) and to `suite.json`. A secret passed this way ships with every copy of the suite.
@@ -63,7 +82,6 @@ Bug-fix diagnosis tasks do exist here, but only for repos where contributors lin
 - `mine` and `build` compile and run the mined repository's tests on your machine, as you, with your environment, so they refuse to start without `--allow-host-exec`. Only mine a repository you trust, from a clone you made yourself: a checkout someone else prepared can also run code through its git hooks and config. Running these stages in a container is planned.
 - `deleak` copies the fix commits into a temporary repository and reads them there, so commands set in the original repository's git config don't run. That relies on git's own protections, so use a git release from May 2024 or later.
 - `reverify` runs the test script that ships with each task, and that script reports its own result. A suite's author can make any task come out `container-verified`, so rely on that verdict only for suites you built yourself.
-- Go repos only, for now.
 - Instances sharing reference tests are clustered by `prospect dedup`; treat clusters, not raw counts, as units of evidence.
 - Service containers are parsed from the repo's GitHub Actions workflows. Tests that need services declared only in docker-compose (a mailpit instance, say) may stay unverified.
 - The failure witness is a `--- FAIL` line in every trial for each test that fails before the fix and passes after it. It doesn't show why a test failed. If a panic stops the run before a test prints its line, reverify runs that test alone and takes the line from that run, provided the test also passes alone with the fix. A line from a solo run doesn't show that the test would have failed in the full run. Reverify puts the non-Go files the fix adds (fixtures, templates, static assets) in place before the base run and discards the task if the base then passes, so a missing file can't pass for the bug, but a base that fails for some other reason still does ([#4](https://github.com/ARMeeru/prospect/issues/4)). A task whose graded tests only pass with those support files present is discarded too: the files ship only with the solution, so a correct code fix can't pass it ([#29](https://github.com/ARMeeru/prospect/issues/29)). A review of the Echo suite on 2026-12-12 found one such task: the test fixtures went only into the reference solution, so a correct code fix still fails, and the old code failed because the fixtures were missing ([#3](https://github.com/ARMeeru/prospect/issues/3)). The other six suites haven't been re-checked yet, so the 292 may include tasks like it ([#5](https://github.com/ARMeeru/prospect/issues/5)).
