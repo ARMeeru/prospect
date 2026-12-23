@@ -4,41 +4,79 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-const usageLine = "usage: prospect <build|mine|reverify|deleak|issues|dedup|audit|migrate|score> ..."
+type command struct {
+	name    string
+	summary string // one line, printed by help
+	run     func(args []string) error
+}
 
-// commands maps subcommand names to their entry points. Usage errors print
-// and exit 2 inside the command; runtime errors return and exit 1 in main.
-var commands = map[string]func(args []string) error{
-	"build":    cmdBuild,
-	"mine":     cmdMine,
-	"reverify": cmdReverify,
-	"deleak":   cmdDeleak,
-	"issues":   cmdIssues,
-	"dedup":    cmdDedup,
-	"audit":    cmdAudit,
-	"migrate":  cmdMigrate,
-	"score":    cmdScore,
+// commands lists the subcommands in the order a user meets them, which is the
+// order help prints them in. Usage errors print and exit 2 inside the command;
+// runtime errors return and exit 1 in main.
+func commands() []command {
+	return []command{
+		{"build", "Run mine, reverify, deleak, issues and dedup into one suite", cmdBuild},
+		{"mine", "Write a task for each fix whose new tests fail before it and pass after", cmdMine},
+		{"reverify", "Run each task's tests in its container and record the verdict", cmdReverify},
+		{"deleak", "Strip requests to write tests from instructions and flag possible leaks", cmdDeleak},
+		{"issues", "Replace instructions with the text of linked GitHub issues", cmdIssues},
+		{"dedup", "Group tasks that share reference test files", cmdDedup},
+		{"score", "Score Harbor job runs against a suite", cmdScore},
+		{"audit", "Check agent transcripts for references to the origin repository", cmdAudit},
+		{"migrate", "Upgrade schema-1 task metadata to schema 2", cmdMigrate},
+		{"help", "Print this list", cmdHelp},
+		{"version", "Print the version of prospect", cmdVersion},
+	}
 }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, usageLine)
+		printHelp(os.Stderr)
 		os.Exit(2)
 	}
-	cmd, ok := commands[os.Args[1]]
-	if !ok {
-		fmt.Fprintln(os.Stderr, usageLine)
-		os.Exit(2)
+	name := os.Args[1]
+	switch name {
+	case "-h", "--help":
+		name = "help"
+	case "--version":
+		name = "version"
 	}
-	if err := cmd(os.Args[2:]); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+	for _, c := range commands() {
+		if c.name != name {
+			continue
+		}
+		if err := c.run(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
 	}
+	fmt.Fprintf(os.Stderr, "error: unknown command %q\nRun 'prospect help' for the list of commands.\n", os.Args[1])
+	os.Exit(2)
+}
+
+func printHelp(w io.Writer) {
+	fmt.Fprint(w, "prospect turns a Go repository's fix history into benchmark tasks for coding agents and scores the runs.\n\nCommands:\n")
+	for _, c := range commands() {
+		fmt.Fprintf(w, "  %-8s  %s\n", c.name, c.summary)
+	}
+	fmt.Fprint(w, "\nRun 'prospect <command> -h' to see a command's flags.\n")
+}
+
+func cmdHelp([]string) error {
+	printHelp(os.Stdout)
+	return nil
+}
+
+func cmdVersion([]string) error {
+	fmt.Println(prospectVersion())
+	return nil
 }
 
 // parseHoisted parses flags that may appear before or after positional
