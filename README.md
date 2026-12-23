@@ -10,7 +10,21 @@ Public benchmarks tell you how agents do on someone else's tasks. That's useful 
 
 ## Results
 
-292 instances from 7 repositories (294 emitted), mined in a single pass (2026-08-28):
+The current example suite is [labstack/echo](https://github.com/labstack/echo) at v5.5.0, rebuilt on 2026-12-23 with every stage:
+
+| stage | count |
+|---|---|
+| test-touching candidates since 2025-12-01 | 79 |
+| compile-probe survivors | 49 |
+| emitted, failing before the fix and passing after it | 47 |
+| container-verified | 47 |
+| clusters | 20 |
+
+All 47 also build from a pinned base image. 18 of the instructions are only a commit title, and some tests are weaker than the fix they check. The [datasheet](docs/datasheets/labstack-echo.md) lists the problems we know of.
+
+### First survey, August 2026
+
+These numbers come from an earlier version of prospect. They cover 292 instances from 7 repositories (294 emitted), mined in a single pass on 2026-08-28. Echo is the only suite rebuilt since then.
 
 | repository | post-cutoff candidates | compile-probe survivors | verified instances |
 |---|---|---|---|
@@ -23,7 +37,7 @@ Public benchmarks tell you how agents do on someone else's tasks. That's useful 
 | [jackc/pgx](https://github.com/jackc/pgx) | 94 | 58 | 31 |
 | **total** | | | **292** |
 
-Two honesty notes on these numbers. First, instances that share reference tests measure the same thing, so they're clustered at analysis time; fiber's 203 instances are really about 24 independent observations. Second, every instance above passed mine's check on the host: the new tests compile against the old code, fail on it, and pass on the fix. That check looks only at the exit code of `go test`. Re-verification in containers also records a failure witness, a `--- FAIL` from a graded test on the old code, which rules out a build error but doesn't show why the test failed; the failure-witness caveat below covers what this misses. Container re-verification so far covers echo (16 of 16), pgx (30 of 31, one discarded) and a 24-instance sample of fiber; the [datasheets](docs/datasheets) have the details.
+Two honesty notes on these numbers. First, instances that share reference tests measure the same thing, so they're clustered at analysis time; fiber's 203 instances are really about 24 independent observations. Second, every instance above passed mine's check on the host: the new tests compile against the old code, fail on it, and pass on the fix. That check looks only at the exit code of `go test`. Re-verification in containers also records a failure witness, a `--- FAIL` from a graded test on the old code, which rules out a build error but doesn't show why the test failed; the failure-witness caveat below covers what this misses. In this survey, container re-verification covers echo (16 of 16), pgx (30 of 31, one discarded) and a 24-instance sample of fiber; the [datasheets](docs/datasheets) have the details.
 
 ## What you need
 
@@ -38,23 +52,49 @@ Two honesty notes on these numbers. First, instances that share reference tests 
 
 `build` runs all the stages, and skips `reverify` or `issues` when Docker or `gh` isn't available. `mine` also uses Docker when the repository's GitHub Actions workflow declares service containers; without it, tests that need a service may stay unverified.
 
-## Usage
+## Install
 
 ```bash
 go install github.com/ARMeeru/prospect@latest  # installs into GOBIN, or $(go env GOPATH)/bin; put that on your PATH
 go build -o prospect .                         # or build from a checkout, and run it as ./prospect
 ```
 
-`prospect help` lists the commands. Mining compiles and runs the repository's tests on your machine, as you, so only mine a repository you trust.
+Mining compiles and runs the repository's tests on your machine, as you, so only mine a repository you trust.
+
+## Quickstart
+
+This builds a small suite from the last fixes before Echo v5.5.0 and checks it in Harbor. It needs everything in the table above. Leave out `--issue-repo` if you don't use `gh`.
 
 ```bash
-prospect build /path/to/repo --out ./suite --allow-host-exec   # mine, reverify, deleak, dedup
+git clone --branch v5.5.0 https://github.com/labstack/echo
+prospect build ./echo --out ./suite --limit 6 --public --issue-repo labstack/echo --allow-host-exec
+
+harbor run -p ./suite -a oracle -k 3 -n 2 -o ./jobs/oracle -y -q
+harbor run -p ./suite -a nop -k 3 -n 2 -o ./jobs/nop -y -q
+prospect score --suite ./suite ORACLE=./jobs/oracle NOP=./jobs/nop
+```
+
+`--limit 6` looks at the last six commits that touch tests; five of them become tasks, in four clusters. `oracle` applies the reference fix and `nop` changes nothing, so a sound suite passes every task with the first and none with the second:
+
+| sweep | trials | instances | clusters |
+|---|---|---|---|
+| ORACLE | 15 | 5/5 | 4/4 |
+| NOP | 15 | 0/5 | 0/4 |
+
+`-k 3` matters: `score` passes a task only when at least two of its trials pass. To test a model, replace `oracle` with one of Harbor's agents and add `-m`. Four clusters only show that the suite works; comparing models takes a larger one. The run above used prospect at `aecdabb` and Harbor 0.31.0 on 2026-12-23. That run used podman, not Docker: `-e podman` was added to both `harbor` commands, and `prospect` called podman through a `docker` wrapper that turns SELinux labels off.
+
+## Commands
+
+`prospect help` lists the commands.
+
+```bash
+prospect build /path/to/repo --out ./suite --allow-host-exec   # all stages; issues only with --issue-repo OWNER/REPO
 prospect mine /path/to/repo --out ./mined --allow-host-exec [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...] [--base-image-digest sha256:...]
 prospect reverify ./mined --jobs 2          # re-verify emitted artifacts in their containers
 prospect deleak ./mined --repo /path/to/repo --name repo  # strip test-authoring directives, flag leak suspects
 prospect issues ./mined --issue-repo OWNER/REPO  # rewrite instructions from linked GitHub issues
 prospect dedup ./mined                       # cluster instances sharing reference tests
-prospect score --suite ./suite SONNET=/jobs/a OPUS=/jobs/b  # cluster-weighted scorecard from Harbor job dirs
+prospect score --suite ./suite SONNET=/jobs/a OPUS=/jobs/b  # cluster-weighted scorecard; each path is the folder given to harbor run -o
 prospect migrate ./mined                     # lift schema-1 task metadata to schema 2
 prospect audit <harbor-jobs-dir> --origin <repo-slug>  # leak audit for closed-book suites
 ```
@@ -75,7 +115,7 @@ Two structural facts to keep in mind. The compile probe deliberately throws away
 
 Every test the fix adds is graded. Those that already pass on the old code can't show the fix happened; they stay as regression guards and are listed as `base_passing_tests` in `meta.json` and `results.json`. Graded tests run without `-race`. A race report depends on goroutine scheduling, so a task could pass one run and fail the next, and verification needs the same result on the host, in reverify and in every trial. Reverify runs three trials (five for concurrency-prone tasks) and marks a task `container-verified` only if the old code fails and the fix passes in every trial; mixed results are `flaky` and are not container-verified. Fixes that only a race-enabled run catches aren't measured.
 
-Bug-fix diagnosis tasks do exist here, but only for repos where contributors link issues in their PRs (`Fixes #N`); the instruction then comes from the issue text instead of the fix description. 12 of the 294 instances are in that class. If your team adopts issue linkage, your own mined suite grows that class automatically.
+Bug-fix diagnosis tasks do exist here, but only for repos where contributors link issues in their PRs (`Fixes #N`); the instruction then comes from the issue text instead of the fix description. 12 of the 294 instances in the August survey are in that class, and 8 of the 47 in the current Echo suite. If your team adopts issue linkage, your own mined suite grows that class automatically.
 
 ## Caveats
 
