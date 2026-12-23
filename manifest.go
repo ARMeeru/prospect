@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 )
 
@@ -18,6 +19,9 @@ type stageRecord struct {
 	Status    string         `json:"status"` // ok | failed | skipped
 	Note      string         `json:"note,omitempty"`
 	Counts    map[string]int `json:"counts,omitempty"`
+	// ProspectVersion is the build that wrote this record. Records from
+	// builds that did not store it stay without one.
+	ProspectVersion string `json:"prospect_version,omitempty"`
 }
 
 // suiteManifest is suite.json at a tasks root: repo identity, mine config,
@@ -142,14 +146,32 @@ func (m *suiteManifest) stage(name string) *stageRecord {
 	return nil
 }
 
-// setStage upserts a stage record (matched by name) with a fresh timestamp.
+// readBuildInfo is a variable so tests can stand in for other kinds of build.
+var readBuildInfo = debug.ReadBuildInfo
+
+// prospectVersion is the module version Go stamped into this binary: a tag or
+// pseudo-version, with +dirty for uncommitted changes.
+func prospectVersion() string {
+	info, ok := readBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	if info.Main.Version == "" {
+		return "(devel)"
+	}
+	return info.Main.Version
+}
+
+// setStage upserts a stage record (matched by name) with a fresh timestamp
+// and the running build's version.
 func (m *suiteManifest) setStage(name, status, note string, counts map[string]int) {
 	rec := stageRecord{
-		Name:      name,
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Status:    status,
-		Note:      note,
-		Counts:    counts,
+		Name:            name,
+		Timestamp:       time.Now().UTC().Format(time.RFC3339),
+		Status:          status,
+		Note:            note,
+		Counts:          counts,
+		ProspectVersion: prospectVersion(),
 	}
 	if cur := m.stage(name); cur != nil {
 		*cur = rec

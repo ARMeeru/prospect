@@ -36,10 +36,14 @@ func TestBuildFixtureSuite(t *testing.T) {
 	wantStatus := map[string]string{
 		"mine": "ok", "reverify": "skipped", "deleak": "ok", "issues": "skipped", "dedup": "ok",
 	}
+	raw := rawStages(t, out)
 	for name, want := range wantStatus {
 		st := mf.stage(name)
 		if st == nil || st.Status != want {
 			t.Errorf("stage %s = %+v, want status %q", name, st, want)
+		}
+		if got := raw[name]["prospect_version"]; got != prospectVersion() {
+			t.Errorf("stage %s prospect_version = %v, want %q", name, got, prospectVersion())
 		}
 	}
 	if mf.Totals["instances"] != 3 || mf.Totals["clusters"] != 3 {
