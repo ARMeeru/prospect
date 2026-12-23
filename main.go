@@ -66,6 +66,8 @@ func parseHoisted(fs *flag.FlagSet, args []string, valueFlags map[string]bool) [
 	return fs.Args()
 }
 
+const envHelp = "test env var KEY=VALUE (repeatable); stored in plain text in every task and in suite.json, never pass a secret"
+
 func cmdBuild(args []string) error {
 	fs := flag.NewFlagSet("build", flag.ExitOnError)
 	out := fs.String("out", "", "output directory for the task suite")
@@ -77,7 +79,7 @@ func cmdBuild(args []string) error {
 	jobs := fs.Int("jobs", 2, "concurrent reverify builds/trials")
 	allowHostExec := fs.Bool("allow-host-exec", false, "confirm the repo is trusted: mine runs its build and tests on this machine")
 	var envs kvList
-	fs.Var(&envs, "env", "test env var KEY=VALUE (repeatable)")
+	fs.Var(&envs, "env", envHelp)
 	pos := parseHoisted(fs, args, map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "env": true, "issue-repo": true})
 	if len(pos) < 1 || *out == "" {
 		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> --allow-host-exec [--since DATE] [--limit N] [--public] [--issue-repo OWNER/REPO] [--skip stage,...] [--env KEY=VALUE]...")
@@ -123,7 +125,7 @@ func cmdMine(args []string) error {
 	probeOnly := fs.Bool("probe-only", false, "discovery + compile probe only (funnel survey)")
 	allowHostExec := fs.Bool("allow-host-exec", false, "confirm the repo is trusted: mine runs its build and tests on this machine")
 	var envs kvList
-	fs.Var(&envs, "env", "test env var KEY=VALUE (repeatable)")
+	fs.Var(&envs, "env", envHelp)
 	pos := parseHoisted(fs, args, map[string]bool{"since": true, "limit": true, "out": true, "env": true})
 	if len(pos) < 1 {
 		fmt.Fprintln(os.Stderr, "error: repo path required")
