@@ -1,0 +1,61 @@
+name: Quickstart
+
+# Runs the README quickstart as written, on Docker. It is separate from CI
+# because it takes much longer.
+on:
+  pull_request:
+    paths:
+      - README.md
+      - .github/workflows/quickstart.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HARBOR_TELEMETRY: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # Echo's tests run here; don't share a cache with CI
+      - name: Install prospect and Harbor
+        run: |
+          go install .
+          pipx install harbor==0.31.0
+      - name: Run the README commands
+        shell: bash
+        env:
+          # Echo's tests can read this token, so keep it read-only.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk '/^## /{q = $0 == "## Quickstart"} q && /^```/{if (b) exit; b = 1; next} b' README.md > "$RUNNER_TEMP/quickstart.sh"
+          mkdir "$RUNNER_TEMP/quickstart"
+          cd "$RUNNER_TEMP/quickstart"
+          bash -ex ../quickstart.sh
+      - name: Check the result
+        # build and score exit 0 when a stage is skipped or a task fails.
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/quickstart"
+          tee -a "$GITHUB_STEP_SUMMARY" < scorecard.md
+          jq -e '(.stages | map(.name + " " + .status)) == ["mine ok", "reverify ok", "deleak ok", "issues ok", "dedup ok"]
+            and .totals.instances == 5 and .totals.clusters == 4' suite/suite.json
+          jq -e '[.sweeps[] | [.label, .trials, .exceptions, .instances_passed, .instances_scored, .clusters_passed, .clusters_scored]]
+            == [["ORACLE", 15, 0, 5, 5, 4, 4], ["NOP", 15, 0, 0, 5, 0, 4]]' scorecard.json
+      - name: Show what is left for debugging
+        if: always()
+        run: |
+          df -h /
+          find "$RUNNER_TEMP/quickstart/jobs" -name exception.txt -exec tail -n 5 {} + || true
