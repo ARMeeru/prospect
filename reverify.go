@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +32,13 @@ import (
 //   - base must show a `--- FAIL` line for every fail-to-pass test
 //     (test_names minus base_passing_tests) on every trial; a base-passing
 //     test never counts as a witness, and no fail-to-pass tests means discard
+//   - a panic stops the rest of a package's tests, so when the base log shows
+//     one (a test timeout aside), each fail-to-pass test without a line runs
+//     alone, on the base code and then with the solution, in a container of its
+//     own. Its base `--- FAIL` line is the witness only if it also passes alone
+//     with the solution. A solo witness means the test, run alone, fails before
+//     the fix and passes after it. It doesn't show that the test would have
+//     failed in the full run
 //   - trials run the full budget unless a base pass, a missing witness, a
 //     connection error before any fix pass, or an infra error stops early
 //   - both-directions-fail with connection errors ⇒ bucket "needs-compose",
@@ -39,7 +47,7 @@ import (
 //     without the support files + tests): the files ship only with the
 //     solution today, so a correct code fix can't pass a task whose graded
 //     tests need them; discard pending #29
-//   - trial/code-only errors and support-file staging errors ⇒ "infra-error":
+//   - trial/solo/code-only errors and support-file staging errors ⇒ "infra-error":
 //     the host failed to run the task, not the task failed verification;
 //     meta.json stays untouched like build-failure
 
@@ -47,13 +55,23 @@ var flakeRe = regexp.MustCompile(`(?i)(concurrent|waitgroup|race|mutex|goroutine
 
 var envErrRe = regexp.MustCompile(`(?i)(dial tcp|connection refused|no such host|connect: |i/o timeout)`)
 
+var panicLineRe = regexp.MustCompile(`(?m)^panic: .*`)
+
+// goroutineRe matches the header of the trace under a real panic, which a test
+// that only prints a "panic: " line doesn't produce.
+var goroutineRe = regexp.MustCompile(`(?m)^goroutine \d+ .*\[running`)
+
+// runPatternRe matches the -run argument of an emitted tests/test.sh.
+var runPatternRe = regexp.MustCompile(`-run '\^\([^'\n]*\)\$'`)
+
 // The Docker-backed reverify steps sit behind function values so tests can
-// script trial results without Docker (#46 and #47 reuse this seam).
+// script trial results without Docker (#46, #47 and #57 reuse this seam).
 var (
 	rvBuildImageFn  = rvBuildImage
 	rvRemoveImageFn = rvRemoveImage
 	rvTrialFn       = rvTrial
 	rvCodeOnlyFn    = rvCodeOnlyRun
+	rvSoloFn        = rvSoloRun
 )
 
 type rvResult struct {
@@ -193,6 +211,7 @@ func reverifyOne(dir string) rvResult {
 
 	required := meta.failToPass()
 	fixPassAny := false
+	var soloNames []string // tests that got a witness from a solo run
 	for t := 1; t <= trials; t++ {
 		baseReward, fixReward, baseLog, fixLog, err := rvTrialFn(image, dir, supportDir)
 		if err != nil {
@@ -219,6 +238,24 @@ func reverifyOne(dir string) rvResult {
 			return res
 		}
 		witness, missing := failureWitness(baseLog, required)
+		var soloLogs string
+		var failBoth []string
+		if len(missing) > 0 && panicked(baseLog) {
+			lines, logs, both, err := soloWitnesses(image, dir, supportDir, missing)
+			if err != nil {
+				res.Verdict = "infra-error"
+				res.Note += fmt.Sprintf("trial %d: solo run: %v; ", t, err)
+				return res
+			}
+			soloLogs, failBoth = logs, both
+			// A test that stays missing returns below, before the note is used.
+			for _, n := range missing {
+				if !slices.Contains(soloNames, n) {
+					soloNames = append(soloNames, n)
+				}
+			}
+			witness, missing = failureWitness(witness+"\n"+lines, required)
+		}
 		if len(required) == 0 || len(missing) > 0 {
 			// reward 0 without an assertion-level failure for every fail-to-pass
 			// test: build error, module fetch, panic, or an exit without --- FAIL.
@@ -226,12 +263,15 @@ func reverifyOne(dir string) rvResult {
 			if len(required) > 0 {
 				reason = "missing witness for " + strings.Join(missing, ", ")
 			}
-			if envErrRe.MatchString(baseLog) {
+			if envErrRe.MatchString(baseLog + "\n" + soloLogs) {
 				res.Verdict = "needs-compose"
 				res.Note += fmt.Sprintf("base fails with service-connection error (no assertion witness: %s)", reason)
 			} else {
 				res.Verdict = "discard"
 				res.Note += fmt.Sprintf("base fails without failure witness (%s)", reason)
+			}
+			if len(failBoth) > 0 {
+				res.Note += "; fails alone with the fix too: " + strings.Join(failBoth, ", ")
 			}
 			return res
 		}
@@ -280,7 +320,62 @@ func reverifyOne(dir string) rvResult {
 			return res
 		}
 	}
+	if len(soloNames) > 0 {
+		res.Note += "witness from solo base run: " + strings.Join(soloNames, ", ")
+	}
 	return res
+}
+
+// panicked reports whether log shows a panic, which stops the rest of a
+// package's tests. The panic go test raises on its own timeout doesn't count.
+func panicked(log string) bool {
+	if !goroutineRe.MatchString(log) {
+		return false
+	}
+	for _, line := range panicLineRe.FindAllString(log, -1) {
+		if !strings.HasPrefix(line, "panic: test timed out after") {
+			return true
+		}
+	}
+	return false
+}
+
+// soloWitnesses runs each named test alone, on the base code and then with the
+// solution. It returns the base --- FAIL lines of the tests that fail that way
+// and pass with the solution, the logs of every run, and the tests that fail
+// both times: a test that needs another one to run first says nothing about the
+// fix. The names come from meta.json, which is untrusted, and end up in a shell
+// script, so a name go test wouldn't accept is never run. Neither is one that
+// leaves test.sh as it was.
+func soloWitnesses(image, dir, supportDir string, names []string) (lines, logs string, failBoth []string, err error) {
+	testSh, err := os.ReadFile(filepath.Join(dir, "tests", "test.sh"))
+	if err != nil {
+		return "", "", nil, err
+	}
+	var witnessed, output strings.Builder
+	for _, name := range names {
+		if !isTestName(name) {
+			continue
+		}
+		solo := runPatternRe.ReplaceAllLiteralString(string(testSh), "-run "+shellQuote("^("+name+")$"))
+		if solo == string(testSh) {
+			continue
+		}
+		baseReward, fixReward, baseLog, fixLog, err := rvSoloFn(image, dir, supportDir, solo)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("%s: %w", name, err)
+		}
+		fmt.Fprintln(&output, baseLog)
+		fmt.Fprintln(&output, fixLog)
+		switch {
+		case baseReward == "0" && fixReward == "1":
+			line, _ := failureWitness(baseLog, []string{name})
+			fmt.Fprintln(&witnessed, line)
+		case baseReward == "0" && fixReward == "0":
+			failBoth = append(failBoth, name)
+		}
+	}
+	return witnessed.String(), output.String(), failBoth, nil
 }
 
 // failureWitness asserts the base-direction failure is assertion-level
@@ -440,13 +535,25 @@ func rvRemoveImage(image string) {
 // rvTrial runs one trial: fresh container, support files → base test →
 // solve → fix test. supportDir is "" when the fix adds no support files.
 func rvTrial(image, dir, supportDir string) (baseReward, fixReward, baseLog, fixLog string, err error) {
+	return rvBeforeAfter(image, dir, supportDir, "/tests/test.sh")
+}
+
+// rvSoloRun is rvTrial with testSh, a copy of tests/test.sh that selects one
+// test, as the test script.
+func rvSoloRun(image, dir, supportDir, testSh string) (baseReward, fixReward, baseLog, fixLog string, err error) {
+	return rvBeforeAfter(image, dir, supportDir, "bash -c "+shellQuote(testSh))
+}
+
+// rvBeforeAfter runs the test command on the base code and again with the
+// solution applied, in one fresh container.
+func rvBeforeAfter(image, dir, supportDir, test string) (baseReward, fixReward, baseLog, fixLog string, err error) {
 	script := `if [ -d /support ]; then cp -r /support/. /app/; fi
-/tests/test.sh >/tmp/base.log 2>&1
+` + test + ` >/tmp/base.log 2>&1
 BR=$(cat /logs/verifier/reward.txt 2>/dev/null)
 [ -f /tmp/verify.log ] && cp /tmp/verify.log /tmp/base.log
 /solution/solve.sh >/dev/null 2>&1
 rm -f /logs/verifier/reward.txt
-/tests/test.sh >/tmp/fix.log 2>&1
+` + test + ` >/tmp/fix.log 2>&1
 FR=$(cat /logs/verifier/reward.txt 2>/dev/null)
 echo "RVBASE=$BR RVFIX=$FR"
 echo "--BASELOG--"
