@@ -65,7 +65,9 @@ func lintMessageAssertions(repo string, c candidate) []string {
 	return flagged
 }
 
-var prRe = regexp.MustCompile(`#(\d+)`)
+// prRe matches the pull request number that GitHub adds to the end of a squash
+// commit's subject. A number anywhere else is often an issue.
+var prRe = regexp.MustCompile(`\(#(\d+)\)\s*$`)
 var subjectTest = regexp.MustCompile(`^test(\(|:| )`)
 
 func uniqueDirs(files []string) []string {
