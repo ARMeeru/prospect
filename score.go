@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -158,13 +159,14 @@ type tokenTotals struct {
 }
 
 type sweepData struct {
-	Label      string
-	Dir        string
-	Trials     map[string][]float64 // instance ID -> trial rewards
-	TrialCount int
-	Exceptions int
-	LimitHits  int
-	Voided     bool
+	Label        string
+	Dir          string
+	Trials       map[string][]float64 // instance ID -> trial rewards
+	TrialCount   int
+	TrialResults int // trial-level result.json files that name their trial
+	Exceptions   int
+	LimitHits    int
+	Voided       bool
 
 	Durations map[string]float64 // instance ID -> summed trial seconds
 
@@ -275,6 +277,7 @@ func loadSweep(in sweepInput, j *joiner) (*sweepData, error) {
 		if r.TrialName == "" {
 			continue
 		}
+		s.TrialResults++
 		id, err := j.match(r.TrialName)
 		if err != nil {
 			return nil, fmt.Errorf("%s (%s): %w", in.Label, in.Dir, err)
@@ -357,6 +360,22 @@ func loadSweep(in sweepInput, j *joiner) (*sweepData, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// noTrials is the error for a sweep directory that holds no trial. An easy way
+// to get there is to pass a job directory, one level below the one score reads.
+func noTrials(in sweepInput) error {
+	msg := fmt.Sprintf("%s (%s): no trials found", in.Label, in.Dir)
+	var job struct {
+		Stats struct {
+			Evals map[string]json.RawMessage `json:"evals"`
+		} `json:"stats"`
+	}
+	raw, err := os.ReadFile(filepath.Join(in.Dir, "result.json"))
+	if err == nil && json.Unmarshal(raw, &job) == nil && job.Stats.Evals != nil {
+		msg += "; this is one Harbor job, pass the directory that contains it (the one given to harbor run -o)"
+	}
+	return errors.New(msg)
 }
 
 // signTestP is the exact two-sided sign test over discordant pairs.
@@ -492,6 +511,10 @@ func runScore(suiteRoot string, sweepArgs []sweepInput, pricesPath, outPrefix st
 		s, err := loadSweep(sa, j)
 		if err != nil {
 			return err
+		}
+		// A trial that ended without a reward still counts as one.
+		if s.TrialCount == 0 && s.TrialResults == 0 && s.Exceptions == 0 {
+			return noTrials(sa)
 		}
 		sweeps = append(sweeps, s)
 	}

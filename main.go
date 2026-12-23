@@ -291,7 +291,7 @@ func cmdScore(args []string) error {
 	out := fs.String("out", "scorecard", "output file prefix (<prefix>.md, <prefix>.json)")
 	pos := parseHoisted(fs, args, map[string]bool{"suite": true, "prices": true, "out": true})
 	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: prospect score --suite <tasks-root> LABEL=<jobs-dir> [LABEL=<jobs-dir> ...] [--prices prices.json] [--out prefix]")
+		fmt.Fprintln(os.Stderr, "usage: prospect score --suite <tasks-root> LABEL=<jobs-dir> [LABEL=<jobs-dir> ...] [--prices prices.json] [--out prefix]\n<jobs-dir> is the directory given to harbor run -o, which holds the job directories")
 		os.Exit(2)
 	}
 	if *suiteRoot == "" || len(pos) < 1 {
