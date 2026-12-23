@@ -48,7 +48,7 @@ Two honesty notes on these numbers. First, instances that share reference tests 
 | `reverify` | Docker |
 | `deleak` | git |
 | `issues` (optional) | the GitHub CLI (`gh`), logged in |
-| running the tasks | [Harbor](https://github.com/harbor-framework/harbor) |
+| running the tasks | Docker and [Harbor](https://github.com/harbor-framework/harbor); tested with 0.31.0 (`uv tool install harbor==0.31.0`) |
 
 `build` runs all the stages, and skips `reverify` or `issues` when Docker or `gh` isn't available. `mine` also uses Docker when the repository's GitHub Actions workflow declares service containers; without it, tests that need a service may stay unverified.
 
@@ -81,7 +81,9 @@ prospect score --suite ./suite ORACLE=./jobs/oracle NOP=./jobs/nop
 | ORACLE | 15 | 5/5 | 4/4 |
 | NOP | 15 | 0/5 | 0/4 |
 
-`-k 3` matters: `score` passes a task only when at least two of its trials pass. To test a model, replace `oracle` with one of Harbor's agents and add `-m`. Four clusters only show that the suite works; comparing models takes a larger one. The run above used prospect at `aecdabb` and Harbor 0.31.0 on 2026-12-23. That run used podman, not Docker: `-e podman` was added to both `harbor` commands, and `prospect` called podman through a `docker` wrapper that turns SELinux labels off.
+`-k 3` matters: `score` passes a task only when at least two of its trials pass. To test a model, replace `oracle` with one of Harbor's agents and add `-m`. Four clusters only show that the suite works; comparing models takes a larger one. A [workflow](.github/workflows/quickstart.yml) runs these commands on Docker on an amd64 GitHub runner and checks for these numbers, which takes about 20 minutes.
+
+The quickstart also passed on podman on an arm64 laptop, with `-e podman` added to both `harbor` commands and a `docker` wrapper for `prospect` that calls podman with SELinux labels off.
 
 ## Commands
 
