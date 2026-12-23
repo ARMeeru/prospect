@@ -15,7 +15,7 @@ type rvStub struct {
 	build    func(tag, dir string) (string, error)
 	trial    func(tag, dir, supportDir string) (string, string, string, string, error)
 	codeOnly func(tag, dir string, support []string) (string, error)
-	solo     func(tag, dir, supportDir, testSh string) (string, string, error)
+	solo     func(tag, dir, supportDir, testSh string) (string, string, string, string, error)
 }
 
 // installRVStub swaps the Docker-backed reverify steps for scripted ones.

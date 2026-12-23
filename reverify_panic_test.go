@@ -12,34 +12,51 @@ import (
 
 const panicLog = "--- FAIL: TestA (0.00s)\npanic: boom [recovered]\n\ngoroutine 7 [running]:\nFAIL\tx\t0.01s\n"
 
-// soloReply is what a scripted solo run returns for one test.
+// soloReply is what a scripted solo run returns for one test: the rewards and
+// logs on the base code and with the solution.
 type soloReply struct {
-	reward, log string
-	err         error
+	base, fix, baseLog, fixLog string
+	err                        error
+	then                       *soloReply // the reply to later runs, when it differs
 }
 
+// failsAlone is a test that fails before the fix and passes after it.
 func failsAlone(name string) soloReply {
-	return soloReply{reward: "0", log: "--- FAIL: " + name + " (0.00s)\nFAIL\n"}
+	return soloReply{base: "0", fix: "1", baseLog: "--- FAIL: " + name + " (0.00s)\nFAIL\n"}
+}
+
+// failsBothWays is a test that fails alone with or without the fix.
+func failsBothWays(name string) soloReply {
+	r := failsAlone(name)
+	r.fix, r.fixLog = "0", r.baseLog
+	return r
 }
 
 var soloNameRe = regexp.MustCompile(`-run '\^\((\w+)\)\$'`)
 
 // scriptedSolo answers each solo run by the one test its script selects and
 // records those names.
-func scriptedSolo(t *testing.T, replies map[string]soloReply, ran *[]string) func(string, string, string, string) (string, string, error) {
-	return func(image, dir, supportDir, testSh string) (string, string, error) {
+func scriptedSolo(t *testing.T, replies map[string]soloReply, ran *[]string) func(string, string, string, string) (string, string, string, string, error) {
+	later := map[string]soloReply{}
+	return func(image, dir, supportDir, testSh string) (string, string, string, string, error) {
 		m := soloNameRe.FindStringSubmatch(testSh)
 		if m == nil {
 			t.Errorf("solo script doesn't select one test:\n%s", testSh)
-			return "", "", errors.New("unexpected solo run")
+			return "", "", "", "", errors.New("unexpected solo run")
 		}
 		*ran = append(*ran, m[1])
-		r, ok := replies[m[1]]
+		r, ok := later[m[1]]
+		if !ok {
+			r, ok = replies[m[1]]
+		}
 		if !ok {
 			t.Errorf("unexpected solo run of %s", m[1])
-			return "", "", errors.New("unexpected solo run")
+			return "", "", "", "", errors.New("unexpected solo run")
 		}
-		return r.reward, r.log, r.err
+		if r.then != nil {
+			later[m[1]] = *r.then
+		}
+		return r.base, r.fix, r.baseLog, r.fixLog, r.err
 	}
 }
 
@@ -55,6 +72,11 @@ func TestReverifyPanicWitness(t *testing.T) {
 	}
 	clean := witnessTrial("--- FAIL: TestA (0.00s)\n--- FAIL: TestB (0.00s)\n")
 	injected := "TestB';touch /tmp/x;'"
+	missingB := "base fails without failure witness (missing witness for TestB)"
+	trace := "goroutine 7 [running]:\n"
+	passesThenFails := failsAlone("TestB")
+	second := failsBothWays("TestB")
+	passesThenFails.then = &second
 	for _, tc := range []struct {
 		name        string
 		tests       []string
@@ -64,6 +86,7 @@ func TestReverifyPanicWitness(t *testing.T) {
 		solo        map[string]soloReply
 		verdict     string
 		ran         []string
+		note        string // the whole note, when set
 		notes       []string
 	}{
 		{
@@ -73,13 +96,13 @@ func TestReverifyPanicWitness(t *testing.T) {
 			solo:    map[string]soloReply{"TestB": failsAlone("TestB")},
 			verdict: "container-verified",
 			ran:     []string{"TestB", "TestB", "TestB"},
-			notes:   []string{"solo base run: TestB"},
+			note:    "witness from solo base run: TestB",
 		},
 		{
 			name:    "a subtest of the other test fails alone",
 			tests:   ab,
 			trials:  base(panicLog),
-			solo:    map[string]soloReply{"TestB": {reward: "0", log: "--- FAIL: TestB/sub (0.00s)\n"}},
+			solo:    map[string]soloReply{"TestB": {base: "0", fix: "1", baseLog: "--- FAIL: TestB/sub (0.00s)\n"}},
 			verdict: "container-verified",
 			ran:     []string{"TestB", "TestB", "TestB"},
 		},
@@ -87,16 +110,16 @@ func TestReverifyPanicWitness(t *testing.T) {
 			name:    "it passes alone",
 			tests:   ab,
 			trials:  base(panicLog),
-			solo:    map[string]soloReply{"TestB": {reward: "1", log: "ok  \tx\t0.01s\n"}},
+			solo:    map[string]soloReply{"TestB": {base: "1", fix: "1", baseLog: "ok  \tx\t0.01s\n"}},
 			verdict: "discard",
 			ran:     []string{"TestB"},
-			notes:   []string{"missing witness for TestB"},
+			note:    missingB,
 		},
 		{
 			name:    "it passes alone but prints a FAIL line",
 			tests:   ab,
 			trials:  base(panicLog),
-			solo:    map[string]soloReply{"TestB": {reward: "1", log: "--- FAIL: TestB (0.00s)\nok  \tx\t0.01s\n"}},
+			solo:    map[string]soloReply{"TestB": {base: "1", fix: "1", baseLog: "--- FAIL: TestB (0.00s)\nok  \tx\t0.01s\n"}},
 			verdict: "discard",
 			ran:     []string{"TestB"},
 			notes:   []string{"missing witness for TestB"},
@@ -105,38 +128,124 @@ func TestReverifyPanicWitness(t *testing.T) {
 			name:    "it fails alone without a FAIL line",
 			tests:   ab,
 			trials:  base(panicLog),
-			solo:    map[string]soloReply{"TestB": {reward: "0", log: "exit status 3\nFAIL\n"}},
+			solo:    map[string]soloReply{"TestB": {base: "0", fix: "1", baseLog: "exit status 3\nFAIL\n"}},
 			verdict: "discard",
 			ran:     []string{"TestB"},
-			notes:   []string{"missing witness for TestB"},
+			note:    missingB,
+		},
+		{
+			name:    "only the run with the fix prints a FAIL line",
+			tests:   ab,
+			trials:  base(panicLog),
+			solo:    map[string]soloReply{"TestB": {base: "0", fix: "1", baseLog: "exit status 3\n", fixLog: "--- FAIL: TestB (0.00s)\n"}},
+			verdict: "discard",
+			ran:     []string{"TestB"},
+			note:    missingB,
+		},
+		{
+			name:    "it passes alone on base and fails with the fix",
+			tests:   ab,
+			trials:  base(panicLog),
+			solo:    map[string]soloReply{"TestB": {base: "1", fix: "0", fixLog: "--- FAIL: TestB (0.00s)\n"}},
+			verdict: "discard",
+			ran:     []string{"TestB"},
+			note:    missingB,
+		},
+		{
+			name:    "it fails alone with the fix too",
+			tests:   ab,
+			trials:  base(panicLog),
+			solo:    map[string]soloReply{"TestB": failsBothWays("TestB")},
+			verdict: "discard",
+			ran:     []string{"TestB"},
+			note:    missingB + "; fails alone with the fix too: TestB",
+		},
+		{
+			name:    "two tests fail alone with the fix too",
+			tests:   abc,
+			trials:  base(panicLog),
+			solo:    map[string]soloReply{"TestB": failsBothWays("TestB"), "TestC": failsBothWays("TestC")},
+			verdict: "discard",
+			ran:     []string{"TestB", "TestC"},
+			note:    "base fails without failure witness (missing witness for TestB, TestC); fails alone with the fix too: TestB, TestC",
+		},
+		{
+			name:    "one of two tests fails alone with the fix too",
+			tests:   abc,
+			trials:  base(panicLog),
+			solo:    map[string]soloReply{"TestB": failsAlone("TestB"), "TestC": failsBothWays("TestC")},
+			verdict: "discard",
+			ran:     []string{"TestB", "TestC"},
+			note:    "base fails without failure witness (missing witness for TestC); fails alone with the fix too: TestC",
+		},
+		{
+			name:    "it passes with the fix in the first trial only",
+			tests:   ab,
+			trials:  base(panicLog),
+			solo:    map[string]soloReply{"TestB": passesThenFails},
+			verdict: "discard",
+			ran:     []string{"TestB", "TestB"},
+			note:    missingB + "; fails alone with the fix too: TestB",
 		},
 		{
 			name:    "solo log shows a connection error",
 			tests:   ab,
 			trials:  base(panicLog),
-			solo:    map[string]soloReply{"TestB": {reward: "0", log: "dial tcp 127.0.0.1:5432: connect: connection refused\n"}},
+			solo:    map[string]soloReply{"TestB": {base: "0", fix: "1", baseLog: "dial tcp 127.0.0.1:5432: connect: connection refused\n"}},
 			verdict: "needs-compose",
 			ran:     []string{"TestB"},
 			notes:   []string{"missing witness for TestB"},
 		},
 		{
+			name:    "solo log with the fix shows a connection error",
+			tests:   ab,
+			trials:  base(panicLog),
+			solo:    map[string]soloReply{"TestB": {base: "0", fix: "0", baseLog: "--- FAIL: TestB (0.00s)\n", fixLog: "dial tcp 127.0.0.1:5432: connect: connection refused\n"}},
+			verdict: "needs-compose",
+			ran:     []string{"TestB"},
+			note:    "base fails with service-connection error (no assertion witness: missing witness for TestB); fails alone with the fix too: TestB",
+		},
+		{
 			name:    "no panic line",
 			tests:   ab,
-			trials:  base("--- FAIL: TestA (0.00s)\nfatal error: all goroutines are asleep\n    x_test.go:9: panic: not at the start of a line\nexit status 2\n"),
+			trials:  base("--- FAIL: TestA (0.00s)\nfatal error: all goroutines are asleep\n    x_test.go:9: panic: not at the start of a line\n" + trace + "exit status 2\n"),
 			verdict: "discard",
 			notes:   []string{"missing witness for TestB"},
 		},
 		{
 			name:    "timeout panic",
 			tests:   ab,
-			trials:  base("--- FAIL: TestA (0.00s)\npanic: test timed out after 8m0s\n\trunning tests:\n"),
+			trials:  base("--- FAIL: TestA (0.00s)\npanic: test timed out after 8m0s\n\trunning tests:\n" + trace),
 			verdict: "discard",
 			notes:   []string{"missing witness for TestB"},
 		},
 		{
+			name:    "panic line printed by a test, with no trace",
+			tests:   ab,
+			trials:  base("--- FAIL: TestA (0.00s)\npanic: recovered by the handler\ngoroutine leak check passed\n    x_test.go:9: goroutine 3 [running]:\nFAIL\n"),
+			verdict: "discard",
+			notes:   []string{"missing witness for TestB"},
+		},
+		{
+			name:    "trace of a goroutine locked to its thread",
+			tests:   ab,
+			trials:  base("--- FAIL: TestA (0.00s)\npanic: boom\n\ngoroutine 1 gp=0xc000002380 m=0 [running, locked to thread]:\n"),
+			solo:    map[string]soloReply{"TestB": failsAlone("TestB")},
+			verdict: "container-verified",
+			ran:     []string{"TestB", "TestB", "TestB"},
+		},
+		{
+			name:    "trace of a goroutine in a synctest bubble",
+			tests:   ab,
+			trials:  base("--- FAIL: TestA (0.00s)\npanic: boom\n\ngoroutine 8 [running, synctest bubble 1]:\n"),
+			solo:    map[string]soloReply{"TestB": failsAlone("TestB")},
+			verdict: "container-verified",
+			ran:     []string{"TestB", "TestB", "TestB"},
+		},
+		{
 			name:    "panic with every witness present",
 			tests:   ab,
-			trials:  base("--- FAIL: TestA (0.00s)\n--- FAIL: TestB (0.00s)\npanic: boom\n"),
+			trials:  base("--- FAIL: TestA (0.00s)\n--- FAIL: TestB (0.00s)\npanic: boom\n" + trace),
 			verdict: "container-verified",
 		},
 		{
@@ -168,7 +277,7 @@ func TestReverifyPanicWitness(t *testing.T) {
 		{
 			name:    "test.sh already selects only the missing test",
 			tests:   []string{"TestB"},
-			trials:  base("panic: boom in a goroutine\nFAIL\tx\t0.01s\n"),
+			trials:  base("panic: boom in a goroutine\n\n" + trace + "FAIL\tx\t0.01s\n"),
 			verdict: "discard",
 			notes:   []string{"missing witness for TestB"},
 		},
@@ -179,7 +288,7 @@ func TestReverifyPanicWitness(t *testing.T) {
 			solo:    map[string]soloReply{"TestB": failsAlone("TestB")},
 			verdict: "container-verified",
 			ran:     []string{"TestB"},
-			notes:   []string{"solo base run: TestB"},
+			note:    "witness from solo base run: TestB",
 		},
 		{
 			name:    "two missing tests",
@@ -188,7 +297,7 @@ func TestReverifyPanicWitness(t *testing.T) {
 			solo:    map[string]soloReply{"TestB": failsAlone("TestB"), "TestC": failsAlone("TestC")},
 			verdict: "container-verified",
 			ran:     []string{"TestB", "TestC", "TestB", "TestC", "TestB", "TestC"},
-			notes:   []string{"solo base run: TestB, TestC"},
+			note:    "witness from solo base run: TestB, TestC",
 		},
 		{
 			name:    "a solo log counts only for the test it ran",
@@ -222,6 +331,9 @@ func TestReverifyPanicWitness(t *testing.T) {
 			}
 			if !slices.Equal(ran, tc.ran) {
 				t.Errorf("solo runs = %q, want %q", ran, tc.ran)
+			}
+			if tc.note != "" && r.Note != tc.note {
+				t.Errorf("note = %q, want %q", r.Note, tc.note)
 			}
 			for _, note := range tc.notes {
 				if !strings.Contains(r.Note, note) {
@@ -263,7 +375,7 @@ func TestReverifySoloRunInputs(t *testing.T) {
 			return "0", "1", panicLog, "", nil
 		},
 		codeOnly: func(image, dir string, support []string) (string, error) { return "1", nil },
-		solo: func(image, soloDir, supportDir, script string) (string, string, error) {
+		solo: func(image, soloDir, supportDir, script string) (string, string, string, string, error) {
 			solos++
 			if image != "built:1" || soloDir != dir {
 				t.Errorf("solo run got image %q, dir %q", image, soloDir)
@@ -274,7 +386,7 @@ func TestReverifySoloRunInputs(t *testing.T) {
 			if want := testShFor("^(TestB)$"); script != want {
 				t.Errorf("solo script:\n%s\nwant:\n%s", script, want)
 			}
-			return "0", "--- FAIL: TestB (0.00s)\n", nil
+			return "0", "1", "--- FAIL: TestB (0.00s)\n", "", nil
 		},
 	})
 	if r := reverifyOne(dir); r.Verdict != "container-verified" || solos != 3 {
@@ -381,7 +493,27 @@ func TestZuluValue(t *testing.T) {
 }
 `
 
-// buildPanicRepo builds a repo whose fix adds two tests that both fail on
+// The second test only checks state the first one sets, so alone it fails with
+// or without the fix.
+const orderDependentTest = `package lookup
+
+import "testing"
+
+var ready bool
+
+func TestAlphaEmptyInput(t *testing.T) {
+	First(nil)
+	ready = true
+}
+
+func TestZuluValue(t *testing.T) {
+	if !ready {
+		t.Fatal("needs TestAlphaEmptyInput first")
+	}
+}
+`
+
+// buildPanicRepo builds a repo whose fix adds two tests that don't pass on
 // base, where the first one panics and so stops the run.
 func buildPanicRepo(t *testing.T, test string, files map[string]string) string {
 	t.Helper()
@@ -406,13 +538,16 @@ func TestReverifyWitnessAfterPanic(t *testing.T) {
 		t.Skip("set PROSPECT_DOCKER_TESTS=1 to run container re-verification")
 	}
 	for _, tc := range []struct {
-		name  string
-		test  string
-		files map[string]string
+		name    string
+		test    string
+		files   map[string]string
+		verdict string
+		note    string
 	}{
-		{name: "panic in the test", test: panicThenFailTest},
-		{name: "panic in a subtest", test: subtestPanicThenFailTest},
-		{name: "solo test needs a support file", test: supportPanicThenFailTest, files: map[string]string{"assets/want.txt": "2\n"}},
+		{name: "panic in the test", test: panicThenFailTest, verdict: "container-verified", note: "solo base run: TestZuluValue"},
+		{name: "panic in a subtest", test: subtestPanicThenFailTest, verdict: "container-verified", note: "solo base run: TestZuluValue"},
+		{name: "solo test needs a support file", test: supportPanicThenFailTest, files: map[string]string{"assets/want.txt": "2\n"}, verdict: "container-verified", note: "solo base run: TestZuluValue"},
+		{name: "solo test depends on the panicking one", test: orderDependentTest, verdict: "discard", note: "fails alone with the fix too: TestZuluValue"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "suite")
@@ -432,40 +567,61 @@ func TestReverifyWitnessAfterPanic(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := reverifyOne(task)
-			if r.Verdict != "container-verified" {
-				t.Fatalf("verdict = %q, want container-verified (note: %s)", r.Verdict, r.Note)
+			if r.Verdict != tc.verdict {
+				t.Fatalf("verdict = %q, want %s (note: %s)", r.Verdict, tc.verdict, r.Note)
+			}
+			if !strings.Contains(r.Note, tc.note) {
+				t.Errorf("note = %q, want it to contain %q", r.Note, tc.note)
 			}
 			for _, name := range m.TestNames {
-				if !strings.Contains(r.Witness, "--- FAIL: "+name+" ") {
+				if tc.verdict == "container-verified" && !strings.Contains(r.Witness, "--- FAIL: "+name+" ") {
 					t.Errorf("witness = %q, want a line for %s", r.Witness, name)
 				}
-			}
-			if !strings.Contains(r.Note, "solo base run: TestZuluValue") {
-				t.Errorf("note = %q, want it to name TestZuluValue as run alone", r.Note)
 			}
 			assertFileUnchanged(t, filepath.Join(task, "tests", "test.sh"), testSh)
 		})
 	}
 }
 
-// TestReverifySoloRunWithoutReward checks that a solo run whose script writes
-// no reward is an error, not a test without a witness. It needs Docker.
-func TestReverifySoloRunWithoutReward(t *testing.T) {
+// TestReverifySoloRunRewards checks that a solo run applies the solution
+// between its two test runs, and that a run whose script leaves either reward
+// out is an error, not a test without a witness. It needs Docker.
+func TestReverifySoloRunRewards(t *testing.T) {
 	if os.Getenv("PROSPECT_DOCKER_TESTS") != "1" {
 		t.Skip("set PROSPECT_DOCKER_TESTS=1 to run container re-verification")
 	}
-	dir := filepath.Join(t.TempDir(), "solo-without-reward")
+	dir := filepath.Join(t.TempDir(), "solo-rewards")
 	writeTree(t, dir, map[string]string{
 		"environment/Dockerfile": "FROM golang:1.26-alpine\nRUN apk add --no-cache git bash build-base\n",
 		"tests/test.sh":          "",
-		"solution/solve.sh":      "",
+		"solution/solve.sh":      "#!/bin/sh\ntouch /app-fixed\n",
 	})
+	if err := os.Chmod(filepath.Join(dir, "solution", "solve.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	image, err := rvBuildImage(sanitizeTag(filepath.Base(dir)), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { rvRemoveImage(image) })
-	if reward, _, err := rvSoloRun(image, dir, "", "true\n"); err == nil {
-		t.Fatalf("reward = %q with no error, want an error", reward)
+	// writes returns a script line that records reward only when the test on
+	// /app-fixed holds.
+	writes := func(test, reward string) string {
+		return "if " + test + "; then mkdir -p /logs/verifier; echo " + reward + " > /logs/verifier/reward.txt; fi\n"
+	}
+	before := writes("[ ! -f /app-fixed ]", "0")
+	after := writes("[ -f /app-fixed ]", "1")
+
+	base, fix, _, _, err := rvSoloRun(image, dir, "", before+after)
+	if err != nil || base != "0" || fix != "1" {
+		t.Fatalf("rewards = %q, %q, %v, want 0 before the solution and 1 after it", base, fix, err)
+	}
+	for name, script := range map[string]string{
+		"no reward with the fix": before,
+		"no reward on base":      after,
+	} {
+		if base, fix, _, _, err := rvSoloRun(image, dir, "", script); err == nil {
+			t.Errorf("%s: rewards = %q, %q with no error, want an error", name, base, fix)
+		}
 	}
 }
