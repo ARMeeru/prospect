@@ -4,6 +4,8 @@ Mined task instances for coding-agent evaluation, generated from the public fix 
 
 This version describes the 47-task suite built on 2026-12-23. It replaces the 16-task suite first mined on 2026-08-28: the same 16 tasks are in it, plus 31 from commits made since.
 
+The task files aren't available to download yet. A suite you build yourself can differ from this one, because prospect reads the text of linked issues from GitHub during the build.
+
 ## Provenance
 
 | | |

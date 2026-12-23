@@ -20,7 +20,7 @@ The current example suite is [labstack/echo](https://github.com/labstack/echo) a
 | container-verified | 47 |
 | clusters | 20 |
 
-All 47 also build from a pinned base image. 18 of the instructions are only a commit title, and some tests are weaker than the fix they check. The [datasheet](docs/datasheets/labstack-echo.md) lists the problems we know of.
+All 47 also build from a pinned base image. 18 of the instructions are only a commit title, and some tests are weaker than the fix they check. The [datasheet](docs/datasheets/labstack-echo.md) lists the problems we know of. The task files aren't available to download yet.
 
 ### First survey, August 2026
 
