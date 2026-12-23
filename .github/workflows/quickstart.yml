@@ -1,13 +1,19 @@
 name: Quickstart
 
 # Runs the README quickstart as written, on Docker. It is separate from CI
-# because it takes much longer.
+# because it takes much longer. A pull request runs it only if it changes the
+# commands or this file, or if it is the release PR, which changes CHANGELOG.md.
 on:
   pull_request:
     paths:
       - README.md
+      - CHANGELOG.md
       - .github/workflows/quickstart.yml
   workflow_dispatch:
+
+env:
+  # The awk program that prints the first code block under "## Quickstart".
+  COMMANDS: '/^## /{q = $0 == "## Quickstart"} q && /^```/{if (b) exit; b = 1; next} b'
 
 permissions:
   contents: read
@@ -17,7 +23,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      unchanged: ${{ steps.commands.outputs.unchanged }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge of the pull request, and main before it
+          persist-credentials: false
+      - id: commands
+        shell: bash
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          echo "$files"
+          if ! grep -qxE 'CHANGELOG\.md|\.github/workflows/quickstart\.yml' <<< "$files" &&
+            diff <(git show HEAD^1:README.md | awk "$COMMANDS") <(awk "$COMMANDS" README.md); then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          fi
+
   quickstart:
+    needs: scope
+    # Also runs when scope is skipped or fails.
+    if: ${{ !cancelled() && needs.scope.outputs.unchanged != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -40,7 +70,7 @@ jobs:
           # Echo's tests can read this token, so keep it read-only.
           GH_TOKEN: ${{ github.token }}
         run: |
-          awk '/^## /{q = $0 == "## Quickstart"} q && /^```/{if (b) exit; b = 1; next} b' README.md > "$RUNNER_TEMP/quickstart.sh"
+          awk "$COMMANDS" README.md > "$RUNNER_TEMP/quickstart.sh"
           mkdir "$RUNNER_TEMP/quickstart"
           cd "$RUNNER_TEMP/quickstart"
           bash -ex ../quickstart.sh

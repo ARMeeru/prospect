@@ -34,8 +34,31 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  scope:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs-only: ${{ steps.files.outputs.docs-only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge of the pull request, and main before it
+          persist-credentials: false
+      - id: files
+        # Tests read Markdown files in testdata, so list the documentation
+        # instead of skipping every .md file.
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          echo "$files"
+          if [ -n "$files" ] && ! grep -qvE '^([^/]+\.md|LICENSE|docs/.*\.md|\.github/ISSUE_TEMPLATE/.*|\.github/PULL_REQUEST_TEMPLATE\.md)$' <<< "$files"; then
+            echo "docs-only=true" >> "$GITHUB_OUTPUT"
+          fi
+
   reverify-docker:
-    if: github.event_name != 'schedule'
+    needs: scope
+    # Also runs when scope is skipped or fails.
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.scope.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
