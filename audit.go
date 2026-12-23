@@ -57,7 +57,7 @@ func runAudit(jobsDir, origin string) error {
 	}
 	fmt.Printf("AUDIT VIOLATIONS (%d trials referenced origin %q) — trials voided:\n", len(violations), origin)
 	for _, v := range violations {
-		fmt.Println("  " + v)
+		fmt.Println("  " + printable(v))
 	}
 	return fmt.Errorf("%d trial(s) voided by origin-fetch audit", len(violations))
 }

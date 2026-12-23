@@ -9,8 +9,10 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 func execGH(args ...string) ([]byte, error) {
@@ -103,6 +105,24 @@ func stripControl(s string) string {
 	}, s)
 }
 
+// printable escapes every control character in s, newlines included, and every
+// byte that isn't UTF-8, and leaves the rest as it is. Text that someone else
+// wrote then stays on its line and can't drive the terminal it is printed to.
+func printable(s string) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		r, n := utf8.DecodeRuneInString(s)
+		if unicode.IsControl(r) || r == utf8.RuneError && n == 1 {
+			q := strconv.Quote(s[:n])
+			b.WriteString(q[1 : len(q)-1])
+		} else {
+			b.WriteString(s[:n])
+		}
+		s = s[n:]
+	}
+	return b.String()
+}
+
 func trimBody(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if len(s) > n {
@@ -148,7 +168,7 @@ func runIssues(root, repo string) error {
 		src := sourceRe.FindSubmatch(tomlRaw)
 		if src == nil || meta.PR == 0 {
 			classCounts["change-spec"]++
-			fmt.Printf("change-spec | %s (no source/pr)\n", e.Name())
+			fmt.Printf("change-spec | %s (no source/pr)\n", printable(e.Name()))
 			continue
 		}
 		if !isPRSource(string(src[1]), repo, meta.PR) {
@@ -168,12 +188,12 @@ func runIssues(root, repo string) error {
 					newInstr = fmt.Sprintf("# %s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nYour work will be validated by hidden verification tests. Do not add tests.\n",
 						iss.title, repoDisplayName(root), trimBody(iss.body, 1500))
 					cls = "bug-report"
-					fmt.Printf("bug-report   | %s (issue #%d)\n", filepath.Base(dir), num)
+					fmt.Printf("bug-report   | %s (issue #%d)\n", printable(filepath.Base(dir)), num)
 				}
 			}
 		}
 		if cls == "change-spec" {
-			fmt.Printf("change-spec | %s\n", filepath.Base(dir))
+			fmt.Printf("change-spec | %s\n", printable(filepath.Base(dir)))
 		}
 
 		if newInstr != "" {

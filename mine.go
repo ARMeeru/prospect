@@ -102,10 +102,10 @@ func mine(cfg mineConfig) error {
 		// Remove the service containers on Ctrl-C too, also while they start.
 		defer cleanupOnSignal(st)()
 		if err := ci.startServices(st); err != nil {
-			fmt.Printf("services: %v (continuing without)\n", err)
+			fmt.Printf("services: %s (continuing without)\n", printable(err.Error()))
 		} else {
 			started = st
-			fmt.Printf("services up: %s\n", ci.Source)
+			fmt.Printf("services up: %s\n", printable(ci.Source))
 		}
 	}
 
@@ -173,7 +173,7 @@ func mine(cfg mineConfig) error {
 			rows = append(rows, resultRow{Kind: string(cand.Kind), Base: cand.BaseSHA, Fix: cand.FixSHA, Subject: cand.Subject, PR: cand.PRNumber, Skip: cand.skipReason})
 			continue
 		}
-		fmt.Printf("[%d/%d] %s %s\n", i+1, len(cands), cand.Kind, cand.Subject)
+		fmt.Printf("[%d/%d] %s %s\n", i+1, len(cands), cand.Kind, printable(cand.Subject))
 
 		wtBase, cleanBase, err := worktreeAt(repo, cand.BaseSHA)
 		if err != nil {
@@ -219,7 +219,7 @@ func mine(cfg mineConfig) error {
 			// (the confirmed over-specific class). Nominate, don't reject.
 			if flagged := lintMessageAssertions(repo, *cand); len(flagged) > 0 {
 				cand.VerifierLint = flagged
-				fmt.Printf("  lint: message-assertion tests in %s\n", strings.Join(flagged, ", "))
+				fmt.Printf("  lint: message-assertion tests in %s\n", printable(strings.Join(flagged, ", ")))
 			}
 			if failing, passing := splitBasePassing(wtBase, cand.Pkgs, cand.TestNames, finalEnv); len(passing) > 0 && len(failing) > 0 {
 				cand.BasePassing, row.BasePassing = passing, passing
@@ -233,7 +233,7 @@ func mine(cfg mineConfig) error {
 				cand.BaseImage = baseImage
 				path, err := emitTask(cfg.Out, repo, repoName, repoURL, *cand, finalEnv)
 				if err != nil {
-					fmt.Printf("  emit failed: %v\n", err)
+					fmt.Printf("  emit failed: %s\n", printable(err.Error()))
 					row.Skip = "emit: " + err.Error()
 					return
 				}
@@ -300,7 +300,8 @@ func writeReports(cfg mineConfig, repo string, rows []resultRow, total, mineable
 		if r.Verified {
 			note = "✓"
 		}
-		fmt.Fprintf(&b, "| %s | %d | %t | %s | %s |\n", r.Kind, r.PR, r.Verified, oneLine(note), oneLine(r.Subject))
+		// The note and the subject come from the mined repository.
+		fmt.Fprintf(&b, "| %s | %d | %t | %s | %s |\n", r.Kind, r.PR, r.Verified, printable(oneLine(note)), printable(oneLine(r.Subject)))
 	}
 	return os.WriteFile(filepath.Join(cfg.Out, "summary.md"), []byte(b.String()), 0o644)
 }
