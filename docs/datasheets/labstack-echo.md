@@ -48,7 +48,7 @@ The clusters are uneven: 17 of the 47 instances share one cluster and 6 share an
 
 ## Known problems
 
-Some tests ask for more than the instruction says; those tasks are listed under [Instructions and hidden tests](#instructions-and-hidden-tests). 18 of the 47 instructions are only the commit title plus the standard boilerplate. Five instructions (`fix-pr3244`, `fix-pr3245`, `fix-pr3246`, `fix-pr3252` and `fix-pr3261`) are partly in Chinese, and for the first three the title is all there is. The leak checks flag 20 instructions that name a changed function or use a verb such as `bind` or `inline`; nobody has classified those by hand. Ten tasks without a pull request number are marked `unclassified`, although their instruction is the commit text ([#84](https://github.com/ARMeeru/prospect/issues/84)).
+Some tests ask for more than the instruction says; those tasks are listed under [Instructions and hidden tests](#instructions-and-hidden-tests). 18 of the 47 instructions are only the commit title plus the standard boilerplate. Five instructions (`fix-pr3244`, `fix-pr3245`, `fix-pr3246`, `fix-pr3252` and `fix-pr3261`) are partly in Chinese, and for the first three the title is all there is. The leak checks flag 20 instructions that name a changed function or use a verb such as `bind` or `inline`. [Reading all 47](#hints-in-the-instructions) found a strong hint in 13 of those 20, a partial one in 3 and none in 4. Another 7 instructions have a strong hint that the checks didn't flag. Ten tasks without a pull request number are marked `unclassified`, although their instruction is the commit text ([#84](https://github.com/ARMeeru/prospect/issues/84)).
 
 Suvarna Sanapathi reviewed the first 16 tasks with taskvet on 2026-12-12 and audited a rebuild of them again on 2026-12-18. Their tests and reference solutions are byte for byte the same in this suite, so the findings below still apply. The instructions of `fix-pr3005` and `fix-pr3006` have changed since then: they now have the text of the linked issue. Each finding was re-checked at the time by running the task in its container or by reading its tests. Nobody has reviewed the other 31 tasks this way.
 
@@ -139,7 +139,91 @@ Described:
 
 The bug-report tasks came out worst: 8 of the 11 are underspecified, most of them because the pull request went further than the issue. Of the 18 title-only tasks, 10 are described.
 
-All 47 tasks stay in the suite. When you report a score, give it for all 47 and for the 24 described tasks. The 24 fall into 12 clusters, which is too few to separate models that score close to each other.
+All 47 tasks stay in the suite. [Reporting model results](#reporting-model-results) says which groups to score.
+
+## Hints in the instructions
+
+Many of these instructions are commit messages, and a commit message often explains the fix as well as the problem. On 2026-12-24 Claude Opus 5.6 and Claude Fable 5.2 each compared all 47 instructions with the reference fixes, using one written rule and without seeing each other's answers. A hint is anything that gives away part of the fix beyond the behaviour the task asks for: where to change the code, how to change it, or a cause that a user couldn't see from outside. With a strong hint, someone could write the core of the fix mostly without finding the cause. A partial hint leaves real work.
+
+They agreed on 40 tasks, and the other seven have the higher of the two levels. Opus had already seen model results on five of the tasks.
+
+| hint | tasks | clusters | in the described group |
+|---|---|---|---|
+| strong | 20 | 10 | 11 |
+| partial | 10 | 7 | 4 |
+| none | 17 | 10 | 9 |
+
+Strong:
+
+- `fix-pr2994-fix-middleware-proxy-append-realip-to-x-`
+- `fix-pr3005-fix-binder-include-field-name-in-form-st`
+- `fix-pr3006-fix-middleware-static-don-t-double-unesc`
+- `fix-pr3023-perf-json-pooled-buffer-json-deserialize`
+- `fix-pr3056-fix-middleware-match-gzip-content-encodi`
+- `fix-pr3133-fix-router-share-route-syntax-across-rou`
+- `fix-pr3157-fix-router-grow-pathvalues-for-contexts-`
+- `fix-pr3160-fix-router-removing-a-route-with-a-custo`
+- `fix-pr3184-fix-commit-response-status-before-flushi`
+- `fix-pr3220-fix-middleware-harden-redirect-url-const`
+- `fix-pr3221-fix-middleware-preserve-escaped-paths-in`
+- `fix-pr3222-fix-ip-handle-zoned-ipv6-proxy-peers-322`
+- `fix-pr3223-fix-bind-skip-empty-scalar-header-values`
+- `fix-pr3238-fix-bind-reject-unsupported-map-value-ty`
+- `fix-pr3243-fix-commit-response-on-flush-pass-throug`
+- `fix-pr3247-fix-context-clear-pathvalues-backing-arr`
+- `fix-pr3250-fix-server-clone-tlsconfig-in-starttls-i`
+- `fix-pr3252-fix-context-clear-cached-query-parameter`
+- `fix-pr3270-fix-router-let-remove-handle-routenotfou`
+- `fix-pr3271-fix-router-list-head-in-allow-when-autoh`
+
+Partial:
+
+- `fix-pr0-fix-time-of-check-time-of-use-bug-in-rat`
+- `fix-pr0-implicitly-registered-group-routes-shoul`
+- `fix-pr3087-fix-middleware-prevent-bodylimit-bypass-`
+- `fix-pr3094-fix-rfc9457-do-not-mutate-a-shared-probl`
+- `fix-pr3113-fix-router-keep-escaped-colon-and-parame`
+- `fix-pr3129-static-harden-dot-segment-check-for-back`
+- `fix-pr3200-fix-preserve-v5-proxy-client-identity-af`
+- `fix-pr3239-fix-middleware-honor-accept-encoding-q-v`
+- `fix-pr3256-delay-the-jsonp-prefix-until-serializati`
+- `fix-pr3261-fix-context-defer-stream-status-until-th`
+
+In `fix-pr3220` part of the hint is wrong: it suggests `sanitizeURI()`, which the reference fix doesn't use.
+
+## Reporting model results
+
+These rules were written on 2026-12-24, before any model had run on the full suite. Two models had run once on five of the tasks the day before.
+
+Give every model three attempts per task, with the same prospect, Harbor and agent versions and the same time limits. Report the tasks and clusters passed for all three groups together. In the two smaller groups, a cluster's result comes only from its tasks in that group.
+
+| group | tasks | clusters |
+|---|---|---|
+| all | 47 | 20 |
+| described | 24 | 12 |
+| described, without a strong hint | 13 | 10 |
+
+The first group includes tasks where a correct fix can fail. The second leaves out the 23 where that happened, but in 11 of its 24 tasks the instruction gives away most of the fix. The third is the fairest test of finding a bug and also the smallest:
+
+- `fix-pr0-fix-middleware-reset-contentlength-after`
+- `fix-pr0-fix-rate-limiter-disallows-fractional-ra`
+- `fix-pr0-fix-static-preserve-matched-handler-404s`
+- `fix-pr0-handle-errors-in-body-dump-middleware`
+- `fix-pr0-implicitly-registered-group-routes-shoul`
+- `fix-pr3094-fix-rfc9457-do-not-mutate-a-shared-probl`
+- `fix-pr3113-fix-router-keep-escaped-colon-and-parame`
+- `fix-pr3129-static-harden-dot-segment-check-for-back`
+- `fix-pr3213-fix-bind-match-request-media-type-case-i`
+- `fix-pr3244-fix-bind-3244`
+- `fix-pr3245-fix-cors-3245`
+- `fix-pr3246-fix-rewrite-3246`
+- `fix-pr3260-fix-middleware-recognize-x-gzip-content-`
+
+An attempt that runs out of time keeps its test result. If a setup, network or API error stopped the attempt, run it again and say how many were replaced. Two rate-limit errors void the whole run.
+
+The groups stay as they are once results are in. If a result shows that a task is in the wrong group, report the score both ways.
+
+Next to the scores, give the versions, the date, the model's training cutoff and whether the agent could reach the internet. Echo's fixes are public, so a model may have seen them. When comparing two models, include the interval that `prospect score` prints. Even the full suite has only 20 clusters, which is too few to rank models that score close to each other.
 
 ## Contamination and leakage
 
