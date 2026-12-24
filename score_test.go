@@ -269,6 +269,73 @@ func TestScoreKeepsSweepWithoutRewards(t *testing.T) {
 	}
 }
 
+func TestScoreSweepIdentityAndRewards(t *testing.T) {
+	suite := filepath.Join("testdata", "score", "suite")
+	job := func(key, trial, reward string) string {
+		return `{"stats":{"evals":{"` + key + `":{"reward_stats":{"reward":{"` + reward + `":["` + trial + `"]}}}}}}`
+	}
+	next := fixtureTrial + "b"
+	for name, c := range map[string]struct {
+		first, second string
+		want          []string
+	}{
+		"agents":               {job("oracle__suite", fixtureTrial, "1"), job("nop__suite", next, "0"), []string{"oracle", "nop"}},
+		"models":               {job("agent__small__suite", fixtureTrial, "1"), job("agent__large__suite", next, "1"), []string{"small", "large"}},
+		"one job":              {`{"stats":{"evals":{"oracle__suite":{},"nop__suite":{}}}}`, emptyJobJSON, []string{"oracle", "nop"}},
+		"copied job":           {job("oracle__one", fixtureTrial, "1"), job("oracle__one", fixtureTrial, "1"), []string{"duplicate", fixtureTrial}},
+		"single reward of two": {job("agent__suite", fixtureTrial, "2"), emptyJobJSON, []string{"reward", "2"}},
+		"fractional reward":    {job("agent__suite", fixtureTrial, "0.5"), emptyJobJSON, []string{"reward", "0.5"}},
+		"same agent and model": {job("agent__small__one", fixtureTrial, "1.0"), job("agent__small__two", next, "1"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			jobs := writeJobsDir(t, map[string]string{"a/result.json": c.first, "b/result.json": c.second})
+			inputs := []sweepInput{{Label: "mixed", Dir: jobs}}
+			if c.want == nil {
+				_, rows, _ := runScoreToJSON(t, suite, inputs)
+				if len(rows) != 1 || rows[0].Trials != 2 || rows[0].InstancesPassed != 1 {
+					t.Fatalf("combined sweep = %+v", rows)
+				}
+				return
+			}
+			out := t.TempDir()
+			err := runScore(suite, inputs, "", filepath.Join(out, "card"))
+			for _, want := range c.want {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("want error naming %q, got %v", want, err)
+				}
+			}
+			if files, err := os.ReadDir(out); err != nil || len(files) != 0 {
+				t.Fatalf("unexpected scorecard: %v, %v", files, err)
+			}
+		})
+	}
+}
+
+func TestScoreWarnsWhenTasksCannotPass(t *testing.T) {
+	dir := writeJobsDir(t, map[string]string{
+		"one/result.json": `{"stats":{"evals":{"oracle__suite":{"reward_stats":{"reward":{"1":["` + fixtureTrial + `"]}}}}}}`,
+	})
+	prefix := filepath.Join(t.TempDir(), "card")
+	if err := runScore(filepath.Join("testdata", "score", "suite"), []sweepInput{{Label: "control", Dir: dir}}, "", prefix); err != nil {
+		t.Fatal(err)
+	}
+	card := mustRead(t, prefix+".md")
+	for _, want := range []string{"control", "only one reward on 1 of 6 tasks", "two passing trials", "no rewards for 5 of 6 tasks"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("scorecard missing %q", want)
+		}
+	}
+	var report struct {
+		Sweeps []struct {
+			Single  int `json:"single_trial_instances"`
+			Missing int `json:"unscored_instances"`
+		} `json:"sweeps"`
+	}
+	if err := json.Unmarshal([]byte(mustRead(t, prefix+".json")), &report); err != nil || len(report.Sweeps) != 1 || report.Sweeps[0].Single != 1 || report.Sweeps[0].Missing != 5 {
+		t.Errorf("coverage = %+v, %v", report, err)
+	}
+}
+
 func TestScoreUsageSaysWhichDirectory(t *testing.T) {
 	stdout, stderr, exit := streams(t, cliCommand("score"))
 	if exit != 2 || stdout != "" || !strings.Contains(stderr, "<jobs-dir> is the directory given to harbor run -o") {
