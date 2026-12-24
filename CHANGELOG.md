@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.2.3](https://github.com/ARMeeru/prospect/compare/v0.2.2...v0.2.3) - 2026-12-24
+
+### Security
+- fix(reverify): build only prospect's own Dockerfiles and limit each run by @ARMeeru in https://github.com/ARMeeru/prospect/pull/101
+### Documentation
+- docs: sort the Echo tasks by hints and add reporting rules by @ARMeeru in https://github.com/ARMeeru/prospect/pull/97
+- docs: add Haiku 5.5 and Sonnet 5.6 results on the Echo suite by @ARMeeru in https://github.com/ARMeeru/prospect/pull/99
+
 ## [v0.2.2](https://github.com/ARMeeru/prospect/compare/v0.2.1...v0.2.2) - 2026-12-24
 
 ### Bug fixes
