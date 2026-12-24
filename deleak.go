@@ -92,8 +92,10 @@ func changedLines(diff string) []changedLine {
 			newLine++
 		case '-':
 			lines = append(lines, changedLine{line: newLine, removed: true})
-		case ' ', '\\':
+		case ' ':
 			newLine++
+		case '\\':
+			// "\ No newline at end of file" marks the previous line, not a new one.
 		default:
 			inHunk = false
 		}
@@ -127,8 +129,8 @@ func enclosingSymbols(src string, changes []changedLine) []string {
 		}
 		fns = append(fns, fnRange{
 			name:  fn.Name.Name,
-			start: fset.Position(fn.Pos()).Line,
-			end:   fset.Position(fn.End()).Line,
+			start: fset.PositionFor(fn.Pos(), false).Line,
+			end:   fset.PositionFor(fn.End(), false).Line,
 		})
 	}
 	var names []string

@@ -170,6 +170,105 @@ func second() int {
 			want: "second",
 		},
 		{
+			name: "removed call inside a function",
+			base: `package a
+
+func caller() {
+	a()
+	b()
+}
+`,
+			fixed: `package a
+
+func caller() {
+	a()
+}
+`,
+			want: "caller",
+		},
+		{
+			name: "top-level var directly above function",
+			base: `package a
+
+func keep() int {
+	return 1
+}
+var obsolete = 1
+func other() {}
+`,
+			fixed: `package a
+
+func keep() int {
+	return 1
+}
+func other() {}
+`,
+			want: "",
+		},
+		{
+			name: "top-level var directly below function",
+			base: `package a
+
+func first() {
+	a()
+}
+var obsolete = 1
+func keep() int {
+	return 1
+}
+`,
+			fixed: `package a
+
+func first() {
+	a()
+}
+func keep() int {
+	return 1
+}
+`,
+			want: "",
+		},
+		{
+			name: "three consecutive one-line functions, middle changed",
+			base: `package a
+
+func first() { a1() }
+func middle() { a2() }
+func third() { a3() }
+`,
+			fixed: `package a
+
+func first() { a1() }
+func middle() { b2() }
+func third() { a3() }
+`,
+			want: "middle",
+		},
+		{
+			name:  "change at end of file without final newline",
+			base:  "package a\n\nfunc tail() { a() }",
+			fixed: "package a\n\nfunc tail() { b() }",
+			want:  "tail",
+		},
+		{
+			name: "function below a line directive",
+			base: `package a
+
+//line generated.go:100
+func below() int {
+	return 1
+}
+`,
+			fixed: `package a
+
+//line generated.go:100
+func below() int {
+	return 2
+}
+`,
+			want: "below",
+		},
+		{
 			name: "short function name keeps the length filter",
 			base: `package a
 
