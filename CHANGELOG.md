@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.2.2](https://github.com/ARMeeru/prospect/compare/v0.2.1...v0.2.2) - 2026-12-24
+
+### Bug fixes
+- fix(deleak): name the function the change is in, not git's hunk hint (#12) by @Beehtrix in https://github.com/ARMeeru/prospect/pull/14
+- fix(score): refuse a folder that mixes agents or models by @ARMeeru in https://github.com/ARMeeru/prospect/pull/93
+- fix(mine): keep tasks with the same title apart by @ARMeeru in https://github.com/ARMeeru/prospect/pull/94
+- fix(issues): stop when a GitHub lookup fails by @ARMeeru in https://github.com/ARMeeru/prospect/pull/95
+### Documentation
+- docs: update the Echo datasheet for the v0.2.1 suite by @ARMeeru in https://github.com/ARMeeru/prospect/pull/85
+- docs: list two Echo tasks whose tests ask for more than the issue by @ARMeeru in https://github.com/ARMeeru/prospect/pull/87
+- docs: list the Echo tasks whose tests go beyond the instruction by @ARMeeru in https://github.com/ARMeeru/prospect/pull/88
+- docs: link the Echo suite download by @ARMeeru in https://github.com/ARMeeru/prospect/pull/89
+- docs: tell readers to keep model runs in their own folder by @ARMeeru in https://github.com/ARMeeru/prospect/pull/91
+- docs(readme): say what a task checks and how to read a score by @ARMeeru in https://github.com/ARMeeru/prospect/pull/96
+
 ## [v0.2.1](https://github.com/ARMeeru/prospect/compare/v0.2.0...v0.2.1) - 2026-12-23
 
 ### Bug fixes
