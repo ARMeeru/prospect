@@ -49,9 +49,10 @@ func TestReverifyImagesOfSameNamedTasks(t *testing.T) {
 	for _, suite := range []string{"release", "nightly"} {
 		dir := filepath.Join(t.TempDir(), "same-name")
 		writeTree(t, dir, map[string]string{
-			"environment/Dockerfile": "FROM golang:1.26-alpine\nRUN apk add --no-cache git bash build-base\nRUN echo " + suite + " > /suite\n",
-			"tests/test.sh":          "",
-			"solution/solve.sh":      "",
+			"environment/Dockerfile":  "FROM golang:1.26-alpine\n" + taskDockerfileSteps + dockerEnvLine("SUITE", suite),
+			"environment/repo/go.mod": "module example.com/x\n",
+			"tests/test.sh":           "",
+			"solution/solve.sh":       "",
 		})
 		image, err := rvBuildImage(sanitizeTag(filepath.Base(dir)), dir)
 		if err != nil {
@@ -61,7 +62,7 @@ func TestReverifyImagesOfSameNamedTasks(t *testing.T) {
 		dirs[suite], images[suite] = dir, image
 	}
 	for suite, dir := range dirs {
-		out, err := rvContainer(images[suite], dir, "", "cat /suite")
+		out, err := rvContainer(images[suite], dir, "", "echo $SUITE")
 		if err != nil || strings.TrimSpace(out) != suite {
 			t.Errorf("%s ran an image marked %q (err %v)", suite, strings.TrimSpace(out), err)
 		}

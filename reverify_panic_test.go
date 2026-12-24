@@ -626,9 +626,10 @@ func TestReverifySoloRunRewards(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "solo-rewards")
 	writeTree(t, dir, map[string]string{
-		"environment/Dockerfile": "FROM golang:1.26-alpine\nRUN apk add --no-cache git bash build-base\n",
-		"tests/test.sh":          "",
-		"solution/solve.sh":      "#!/bin/sh\ntouch /app-fixed\n",
+		"environment/Dockerfile":  "FROM golang:1.26-alpine\n" + taskDockerfileSteps,
+		"environment/repo/go.mod": "module example.com/x\n",
+		"tests/test.sh":           "",
+		"solution/solve.sh":       "#!/bin/sh\ntouch /app-fixed\n",
 	})
 	if err := os.Chmod(filepath.Join(dir, "solution", "solve.sh"), 0o755); err != nil {
 		t.Fatal(err)

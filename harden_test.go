@@ -132,21 +132,21 @@ func TestEmitTaskRejectsUnsafeInputs(t *testing.T) {
 }
 
 func TestRvRunArgsMountsTaskFilesReadOnly(t *testing.T) {
-	args := rvRunArgs("prospect-rvc-1", "prospect-rv-x", "/suite/task", "/tmp/logs", "/tmp/support", "true")
+	args := rvRunArgs("prospect-rvc-1", "prospect-rv-x", "/suite/task", "/tmp/support", "true")
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--name prospect-rvc-1", "/suite/task/tests:/tests:ro", "/suite/task/solution:/solution:ro", "/tmp/logs:/logs ", "/tmp/support:/support:ro"} {
+	for _, want := range []string{"--name prospect-rvc-1", "/suite/task/tests:/tests:ro", "/suite/task/solution:/solution:ro", "/tmp/support:/support:ro"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("rvRunArgs = %q, missing %q", joined, want)
 		}
 	}
-	if joined := strings.Join(rvRunArgs("n", "t", "/suite/task", "/tmp/logs", "", "true"), " "); strings.Contains(joined, "/support") {
+	if joined := strings.Join(rvRunArgs("n", "t", "/suite/task", "", "true"), " "); strings.Contains(joined, "/support") {
 		t.Errorf("rvRunArgs without support files = %q, mounts /support", joined)
 	}
 }
 
 func TestReverifyTrialPrivileges(t *testing.T) {
 	for _, support := range []string{"", "/tmp/support"} {
-		args := rvRunArgs("trial", "image", "/task", "/logs", support, "true")
+		args := rvRunArgs("trial", "image", "/task", support, "true")
 		if i := slices.Index(args, "--security-opt=no-new-privileges"); i < 0 || i >= slices.Index(args, "image") {
 			t.Errorf("missing no-new-privileges before image in %q", args)
 		}

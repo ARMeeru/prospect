@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,7 +71,7 @@ func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv 
 	// environment: Dockerfile + base-commit snapshot
 	var df strings.Builder
 	fmt.Fprintf(&df, "FROM %s\n", cand.BaseImage)
-	df.WriteString("RUN apk add --no-cache git bash build-base\nWORKDIR /app\nCOPY repo/ ./\nRUN go mod download || true\n")
+	df.WriteString(taskDockerfileSteps)
 	for _, k := range sortedKeys(finalEnv) {
 		df.WriteString(dockerEnvLine(k, finalEnv[k]))
 	}
@@ -256,6 +257,43 @@ func checkEnv(k, v string) error {
 		}
 	}
 	return nil
+}
+
+// taskDockerfileSteps follows the FROM line in every task's Dockerfile. If it
+// changes, taskDockerfileRe must still accept the old text, or reverify refuses
+// the suites that earlier releases built.
+const taskDockerfileSteps = "RUN apk add --no-cache git bash build-base\nWORKDIR /app\nCOPY repo/ ./\nRUN go mod download || true\n"
+
+// taskDockerfileRe matches the whole of a Dockerfile that mine writes: a golang
+// alpine image, the steps above, and one line per --env value, escaped the way
+// dockerEnvLine does it.
+var taskDockerfileRe = regexp.MustCompile(`\AFROM golang:1\.[0-9]+-alpine(@sha256:[0-9a-f]{64})?\n` +
+	regexp.QuoteMeta(taskDockerfileSteps) +
+	`(ENV [A-Za-z_][A-Za-z0-9_]*="([^"\\$\x00-\x1f\x7f]|\\["\\$])*"\n)*\z`)
+
+// maxTaskDockerfile is far more than a Dockerfile with --env values needs.
+const maxTaskDockerfile = 4 << 20
+
+// taskDockerfile returns the Dockerfile to build the task in dir from, and
+// refuses one that mine didn't write. Docker builds it with the user's own
+// images and registry logins, so another FROM or COPY --from could put a private
+// image's files within reach of the task. The result names the base image in
+// full, because podman matches a short name to any local image ending in /golang.
+func taskDockerfile(dir string) (string, error) {
+	path := filepath.Join(dir, "environment", "Dockerfile")
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxTaskDockerfile+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxTaskDockerfile || !taskDockerfileRe.Match(raw) {
+		return "", fmt.Errorf("%s: not a Dockerfile that prospect writes, refusing to build it", path)
+	}
+	return "FROM docker.io/library/" + strings.TrimPrefix(string(raw), "FROM "), nil
 }
 
 // dockerEnvLine writes an ENV instruction whose value reaches the container
