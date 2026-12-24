@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,11 +23,20 @@ func fakeIssueGH(t *testing.T) string {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	err := os.WriteFile(filepath.Join(bin, "gh"), []byte(`#!/bin/sh
 echo "$*" >> "$CALLS"
+if [ -n "$FAIL_LOOKUP" ] && [ "$4" = "repos/team/project/$FAIL_LOOKUP" ]; then
+  echo 'gh: rate limited (HTTP 403)' >&2
+  exit 1
+fi
+if [ -n "$HIDDEN_REPO" ] && [ "$1" = api ]; then
+  echo 'gh: Not Found (HTTP 404)' >&2
+  exit 1
+fi
 case "$*" in
   "auth status --hostname github.com") exit 0 ;;
+  "api --hostname github.com repos/team/project") echo '{"full_name":"team/project"}' ;;
   "api --hostname github.com repos/team/project/pulls/7") echo '{"body":"Fixes #12"}' ;;
   "api --hostname github.com repos/team/project/issues/12") echo '{"title":"Greeting","body":"The greeting should include the full name of the visitor."}' ;;
-  *) exit 1 ;;
+  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac
 `), 0755)
 	if err != nil {
@@ -49,6 +59,7 @@ func apiGH(t *testing.T, objects map[string]any) string {
 	t.Helper()
 	log := fakeIssueGH(t)
 	bin := filepath.Dir(log)
+	mustWrite(t, filepath.Join(bin, "repos_team_project"), `{"full_name":"team/project"}`)
 	for path, object := range objects {
 		raw, err := json.Marshal(object)
 		if err != nil {
@@ -56,8 +67,129 @@ func apiGH(t *testing.T, objects map[string]any) string {
 		}
 		mustWrite(t, filepath.Join(bin, strings.ReplaceAll("repos/team/project/"+path, "/", "_")), string(raw))
 	}
-	mustWrite(t, filepath.Join(bin, "gh"), "#!/bin/sh\necho \"$*\" >> \"$CALLS\"\nexec cat \""+bin+"/$(echo \"$4\" | tr / _)\"\n")
+	mustWrite(t, filepath.Join(bin, "gh"), "#!/bin/sh\necho \"$*\" >> \"$CALLS\"\nfile=\""+bin+"/$(echo \"$4\" | tr / _)\"\n"+`
+if [ ! -f "$file" ]; then
+  echo 'gh: Not Found (HTTP 404)' >&2
+  exit 1
+fi
+exec cat "$file"
+`)
 	return log
+}
+
+func TestIssuesCountsMatchTasks(t *testing.T) {
+	root := t.TempDir()
+	if err := (&suiteManifest{Schema: manifestSchema}).save(root); err != nil {
+		t.Fatal(err)
+	}
+	log := fakeIssueGH(t)
+	a := writeRVTask(t, root, "no-pr", &Meta{Schema: metaSchema, InstructionClass: "unclassified"})
+	b := issueFixture(t, root, "linked", "team/project")
+	if err := runIssues(root, "team/project"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(mustRead(t, log), "pulls/0") {
+		t.Error("looked up pull request zero")
+	}
+	m, err := loadManifest(root)
+	if err != nil || m == nil || m.stage("issues") == nil {
+		t.Fatalf("manifest: %+v, %v", m, err)
+	}
+	counts := map[string]int{}
+	for _, dir := range []string{a, b} {
+		meta, err := loadMeta(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts[meta.InstructionClass]++
+		if !slices.Contains(meta.StagesRun, "issues") || !strings.Contains(mustRead(t, filepath.Join(dir, "task.toml")), `instruction_class = "`+meta.InstructionClass+`"`) {
+			t.Errorf("issues metadata missing in %s", dir)
+		}
+	}
+	if counts["bug-report"] != 1 || counts["change-spec"] != 1 || !maps.Equal(counts, m.stage("issues").Counts) {
+		t.Fatalf("task counts %v, manifest %v", counts, m.stage("issues").Counts)
+	}
+}
+
+// GitHub gives the same 404 for a missing pull request and for a private
+// repository the account can't see.
+func TestIssuesRepoNotVisible(t *testing.T) {
+	root := t.TempDir()
+	if err := (&suiteManifest{Schema: manifestSchema}).save(root); err != nil {
+		t.Fatal(err)
+	}
+	dir := issueFixture(t, root, "task-a", "team/project")
+	fakeIssueGH(t)
+	t.Setenv("HIDDEN_REPO", "1")
+	if err := runIssues(root, "team/project"); err == nil || !strings.Contains(err.Error(), "team/project") {
+		t.Errorf("want an error naming the repository, got %v", err)
+	}
+	if meta, err := loadMeta(dir); err != nil || meta.InstructionClass != "" || slices.Contains(meta.StagesRun, "issues") {
+		t.Errorf("task changed: %+v, %v", meta, err)
+	}
+	m, err := loadManifest(root)
+	if err != nil || m.stage("issues") == nil || m.stage("issues").Status != "failed" {
+		t.Errorf("manifest = %+v, %v; want issues failed", m, err)
+	}
+}
+
+// Running issues again after the pull request stops linking the issue leaves
+// the issue text in place, so the class has to stay too.
+func TestIssuesKeepsClassOfExistingIssueText(t *testing.T) {
+	root := t.TempDir()
+	if err := (&suiteManifest{Schema: manifestSchema}).save(root); err != nil {
+		t.Fatal(err)
+	}
+	dir := issueFixture(t, root, "task-a", "team/project")
+	for _, body := range []string{"Fixes #12", "No link any more."} {
+		apiGH(t, map[string]any{
+			"pulls/7":   map[string]any{"body": body},
+			"issues/12": map[string]any{"title": "Greeting", "body": "The greeting should include the full name of the visitor."},
+		})
+		if err := runIssues(root, "team/project"); err != nil {
+			t.Fatal(err)
+		}
+		meta, err := loadMeta(dir)
+		if err != nil || meta.InstructionClass != "bug-report" {
+			t.Errorf("%q: class = %q, %v; want bug-report", body, meta.InstructionClass, err)
+		}
+		if got := mustRead(t, filepath.Join(dir, "instruction.md")); !strings.HasPrefix(got, "# Greeting\n") {
+			t.Errorf("%q: instruction = %q, want the issue text", body, got)
+		}
+		m, err := loadManifest(root)
+		if err != nil || m.stage("issues").Counts["bug-report"] != 1 {
+			t.Errorf("%q: manifest = %+v, %v", body, m, err)
+		}
+	}
+}
+
+func TestIssuesLookupFailure(t *testing.T) {
+	for _, path := range []string{"pulls/7", "issues/12"} {
+		t.Run(path, func(t *testing.T) {
+			root := t.TempDir()
+			if err := (&suiteManifest{Schema: manifestSchema}).save(root); err != nil {
+				t.Fatal(err)
+			}
+			dir := issueFixture(t, root, "task-a", "team/project")
+			fakeIssueGH(t)
+			if err := runIssues(root, "team/project"); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("FAIL_LOOKUP", path)
+			err := runIssues(root, "team/project")
+			if err == nil || !strings.Contains(err.Error(), "task-a") || !strings.Contains(err.Error(), "403") {
+				t.Errorf("want task and failure, got %v", err)
+			}
+			meta, err := loadMeta(dir)
+			if err != nil || meta.InstructionClass != "bug-report" {
+				t.Errorf("class after failed lookup: %q, %v", meta.InstructionClass, err)
+			}
+			m, err := loadManifest(root)
+			if err != nil || m == nil || m.stage("issues") == nil || m.stage("issues").Status != "failed" {
+				t.Errorf("stage after failed lookup: %+v, %v", m, err)
+			}
+		})
+	}
 }
 
 // linkedInstruction runs the issues stage on one task whose pull request has

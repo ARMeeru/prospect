@@ -64,17 +64,25 @@ func runBuild(cfg buildConfig) error {
 		return err
 	}
 
-	skipStage := func(name, note string) {
-		recordStage(out, name, "skipped", note, nil)
-		fmt.Printf("-- %s skipped: %s\n", name, note)
-	}
-	mineOK := func() bool {
+	stageOK := func(name string) bool {
 		m, _ := loadManifest(out)
 		if m == nil {
 			return false
 		}
-		st := m.stage("mine")
+		st := m.stage(name)
 		return st != nil && st.Status == "ok"
+	}
+	// A build that resumes from mined tasks keeps the record of every stage
+	// that already ran on them, with the version that ran it. After a new
+	// mine run those records are out of date.
+	resumed := cfg.Skip["mine"] && stageOK("mine")
+	skipStage := func(name, note string) {
+		if resumed && stageOK(name) {
+			fmt.Printf("-- %s skipped: %s (keeping the earlier result)\n", name, note)
+			return
+		}
+		recordStage(out, name, "skipped", note, nil)
+		fmt.Printf("-- %s skipped: %s\n", name, note)
 	}
 
 	for _, name := range buildStages {
@@ -82,7 +90,7 @@ func runBuild(cfg buildConfig) error {
 			skipStage(name, "skipped by --skip")
 			continue
 		}
-		if name != "mine" && !mineOK() {
+		if name != "mine" && !stageOK("mine") {
 			skipStage(name, "prerequisite mine not satisfied")
 			continue
 		}
