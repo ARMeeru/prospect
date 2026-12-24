@@ -4,7 +4,7 @@ Mined task instances for coding-agent evaluation, generated from the public fix 
 
 This version describes the 47-task suite built on 2026-12-23 with prospect v0.2.1. It replaces the 16-task suite first mined on 2026-08-28: the same 16 tasks are in it, plus 31 from commits made since.
 
-The task files aren't available to download yet. A suite you build yourself can differ from this one, because prospect reads the text of linked issues from GitHub during the build.
+You can [download the tasks](https://github.com/ARMeeru/prospect/releases/tag/suite-echo-2026-12-23) as one archive with a README. A suite you build yourself can differ from this one, because prospect reads the text of linked issues from GitHub during the build.
 
 Four tasks have a new ID since the first build of this suite, because v0.2.0 and earlier could take an issue number for the pull request:
 
