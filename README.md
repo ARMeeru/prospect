@@ -20,7 +20,7 @@ The current example suite is [labstack/echo](https://github.com/labstack/echo) a
 | container-verified | 47 |
 | clusters | 20 |
 
-All 47 also build from a pinned base image. 18 of the instructions are only a commit title, 17 tasks have tests that want something the instruction doesn't say, and some tests are weaker than the fix they check. The [datasheet](docs/datasheets/labstack-echo.md) lists the problems we know of. The task files aren't available to download yet.
+All 47 also build from a pinned base image. 18 of the instructions are only a commit title, 17 tasks have tests that want something the instruction doesn't say, and some tests are weaker than the fix they check. The [datasheet](docs/datasheets/labstack-echo.md) lists the problems we know of. You can [download the tasks](https://github.com/ARMeeru/prospect/releases/tag/suite-echo-2026-12-23).
 
 ### First survey, August 2026
 
