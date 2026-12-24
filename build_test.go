@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -17,6 +18,14 @@ func TestBuildFixtureSuite(t *testing.T) {
 	repo := buildFixtureRepo(t)
 	calls := fakeIssueGH(t)
 	out := filepath.Join(t.TempDir(), "suite")
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A record from before this mine run must not survive the skip below.
+	old := suiteManifest{Schema: manifestSchema, Stages: []stageRecord{{Name: "mine", Status: "ok"}, {Name: "reverify", Status: "ok"}}}
+	if err := old.save(out); err != nil {
+		t.Fatal(err)
+	}
 	err := runBuild(buildConfig{
 		Repo: repo, Out: out, Jobs: 1, AllowHostExec: true,
 		Skip: map[string]bool{"reverify": true},
@@ -96,8 +105,42 @@ func TestBuildFixtureSuite(t *testing.T) {
 	}
 }
 
-// TestBuildRefusesWithoutMine proves the prerequisite gate: skipping mine on
-// a fresh directory records every later stage as skipped, not run.
+func TestBuildResumeFromMine(t *testing.T) {
+	root := t.TempDir()
+	var records []stageRecord
+	for _, name := range []string{"mine", "reverify", "issues"} {
+		records = append(records, stageRecord{Name: name, Status: "ok", Timestamp: "2026-01-01", ProspectVersion: "v0.2.1"})
+	}
+	m := suiteManifest{Schema: manifestSchema, Stages: records}
+	if err := m.save(root); err != nil {
+		t.Fatal(err)
+	}
+	writeRVTask(t, root, "task", &Meta{Schema: metaSchema, InstanceID: "task", TestFiles: []string{"a_test.go"}})
+	cfg := buildConfig{Repo: t.TempDir(), Out: root, Skip: map[string]bool{"mine": true, "reverify": true, "deleak": true}}
+	for range 2 {
+		if err := runBuild(cfg); err != nil {
+			t.Fatal(err)
+		}
+		got, err := loadManifest(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// issues is skipped for want of --issue-repo, the others by --skip.
+		for _, want := range records {
+			if s := got.stage(want.Name); s == nil || !reflect.DeepEqual(*s, want) {
+				t.Errorf("%s record = %+v, want it kept as %+v", want.Name, s, want)
+			}
+		}
+		if s := got.stage("deleak"); s == nil || s.Status != "skipped" {
+			t.Errorf("deleak never ran, record = %+v, want skipped", s)
+		}
+		if s := got.stage("dedup"); s == nil || s.Status != "ok" || s.Counts["instances"] != 1 {
+			t.Fatalf("dedup did not resume: %+v", s)
+		}
+	}
+}
+
+// Skipping mine on a fresh directory must still skip the later stages.
 func TestBuildRefusesWithoutMine(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "suite")
 	err := runBuild(buildConfig{
