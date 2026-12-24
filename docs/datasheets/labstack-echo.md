@@ -225,6 +225,34 @@ The groups stay as they are once results are in. If a result shows that a task i
 
 Next to the scores, give the versions, the date, the model's training cutoff and whether the agent could reach the internet. Echo's fixes are public, so a model may have seen them. When comparing two models, include the interval that `prospect score` prints. Even the full suite has only 20 clusters, which is too few to rank models that score close to each other.
 
+## Model results
+
+Claude Haiku 5.5 and Claude Sonnet 5.6 ran on the full suite on 2026-12-24 under the rules above. A pass takes two of three attempts.
+
+| group | Haiku tasks | Haiku clusters | Sonnet tasks | Sonnet clusters |
+|---|---|---|---|---|
+| all | 26 of 47 | 9 of 20 | 30 of 47 | 12 of 20 |
+| described | 23 of 24 | 12 of 12 | 24 of 24 | 12 of 12 |
+| described, without a strong hint | 12 of 13 | 10 of 10 | 13 of 13 | 10 of 10 |
+
+`prospect score` finds no detectable difference in any group. For the full suite, the 95% interval for Haiku minus Sonnet is -30 to 0 points of clusters (p = 0.250). In the described groups both models passed every cluster, so there was no room for a difference to show and the interval is 0 to 0. These numbers can't rank the two models.
+
+Of the 21 tasks Haiku failed, 20 are among the 23 where a correct fix can fail. So are all 17 that Sonnet failed. They have 16 in common.
+
+The one described task that Haiku failed is `fix-pr3129`, in all three attempts. It treated every backslash as a slash, and one hidden test case, `/a\\b`, expects otherwise. The instruction doesn't mention that case, so the task may be in the wrong group. Without it, both models pass 23 of 23 described tasks and still every cluster. Sonnet passed it in all three attempts.
+
+Both models ran in Claude Code 2.1.357 with Harbor 0.31.0 and podman on an arm64 laptop, two tasks at a time, with 30 minutes per attempt. The second Haiku run described below overlapped with most of Sonnet's. The tasks came from the published archive. Each image also got Claude Code and the packages it needs, and the agent could reach only `api.anthropic.com`. The `oracle` agent passed all 47 tasks in this setup. No attempt ran out of time, hit a rate limit or had to be replaced.
+
+Anthropic gives a training cutoff of June 2026 for Haiku 5.5 and October 2026 for Sonnet 5.6, so both may have seen some of the fixes. Ten described tasks were fixed in December 2026, after both cutoffs, and each model passed all ten.
+
+### The other 23 tasks with fuller instructions
+
+To see how many of those failures came from the instructions, Haiku ran again on the 23 tasks outside the described group, three attempts each, with the missing behaviour added to the instruction. The tests stayed the same. It passed 19 of them, up from 3.
+
+This is weaker evidence than the results above. Claude Opus 5.6 wrote the additions after reading the hidden tests and Haiku's failures. Claude Fable 5.2 checked them before the run, and eight were corrected. In 15 of the 23, the added text is what a complete bug report would say, and Haiku passed all 15. The other eight need details that only someone who had seen the tests would name, and it passed four.
+
+So Echo is probably too easy to separate models like these even when its instructions are complete. The changed instructions aren't in the download.
+
 ## Contamination and leakage
 
 - Mined inside a post-cutoff window; contamination is a property of the model-instance pair, so compare a model's cutoff with the date of each task's fix. `meta.json` has the commit IDs (`base` and `fix`), and the git history has their dates.
