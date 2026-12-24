@@ -81,7 +81,7 @@ prospect score --suite ./suite ORACLE=./jobs/oracle NOP=./jobs/nop
 | ORACLE | 15 | 5/5 | 4/4 |
 | NOP | 15 | 0/5 | 0/4 |
 
-`-k 3` matters: `score` passes a task only when at least two of its trials pass. To test a model, replace `oracle` with one of Harbor's agents and add `-m`. Four clusters only show that the suite works; comparing models takes a larger one. A [workflow](.github/workflows/quickstart.yml) runs these commands on Docker on an amd64 GitHub runner and checks for these numbers, which takes about 20 minutes.
+`-k 3` matters: `score` passes a task only when at least two of its trials pass. To test a model, replace `oracle` with one of Harbor's agents, add `-m`, and give the run its own `-o` folder. `score` adds up every run it finds in a folder, so a model that shares one with `oracle` gets credit for the reference fix. Four clusters only show that the suite works; comparing models takes a larger one. A [workflow](.github/workflows/quickstart.yml) runs these commands on Docker on an amd64 GitHub runner and checks for these numbers, which takes about 20 minutes.
 
 The quickstart also passed on podman on an arm64 laptop, with `-e podman` added to both `harbor` commands and a `docker` wrapper for `prospect` that calls podman with SELinux labels off.
 
