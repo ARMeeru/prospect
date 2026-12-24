@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"math/rand"
 	"os"
@@ -198,6 +199,8 @@ func loadSweep(in sweepInput, j *joiner) (*sweepData, error) {
 		return nil, err
 	}
 	sort.Strings(jobResults)
+	var identity string
+	seen := make(map[string]bool)
 	for _, rj := range jobResults {
 		raw, err := os.ReadFile(rj)
 		if err != nil {
@@ -215,13 +218,28 @@ func loadSweep(in sweepInput, j *joiner) (*sweepData, error) {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return nil, fmt.Errorf("%s: %w", rj, err)
 		}
-		for _, ev := range r.Stats.Evals {
+		for _, key := range slices.Sorted(maps.Keys(r.Stats.Evals)) {
+			// Harbor 0.31 keys are agent__dataset or agent__model__dataset.
+			// A second run on another subset may have a different dataset.
+			who := key
+			if i := strings.LastIndex(key, "__"); i >= 0 {
+				who = key[:i]
+			}
+			if identity != "" && who != identity {
+				return nil, fmt.Errorf("%s (%s): mixed agents or models %q and %q; give each its own harbor run -o directory", in.Label, in.Dir, identity, who)
+			}
+			identity = who
+			ev := r.Stats.Evals[key]
 			for scoreStr, trialIDs := range ev.RewardStats.Reward {
 				reward, err := strconv.ParseFloat(scoreStr, 64)
-				if err != nil {
-					return nil, fmt.Errorf("%s: bad reward key %q", rj, scoreStr)
+				if err != nil || (reward != 0 && reward != 1) {
+					return nil, fmt.Errorf("%s: expected reward 0 or 1, got %q", rj, scoreStr)
 				}
 				for _, tid := range trialIDs {
+					if seen[tid] {
+						return nil, fmt.Errorf("%s: duplicate trial %q in sweep %s", rj, tid, in.Label)
+					}
+					seen[tid] = true
 					id, err := j.match(tid)
 					if err != nil {
 						return nil, fmt.Errorf("%s (%s): %w", in.Label, in.Dir, err)
@@ -465,20 +483,22 @@ type pairStats struct {
 }
 
 type sweepSummary struct {
-	Label            string  `json:"label"`
-	JobsDir          string  `json:"jobs_dir"`
-	Trials           int     `json:"trials"`
-	Exceptions       int     `json:"exceptions"`
-	LimitHits        int     `json:"limit_hits"`
-	InstancesScored  int     `json:"instances_scored"`
-	InstancesPassed  int     `json:"instances_passed"`
-	ClustersScored   int     `json:"clusters_scored"`
-	ClustersPassed   int     `json:"clusters_passed"`
-	CostUSD          float64 `json:"cost_usd"`
-	CostKnown        bool    `json:"cost_known"`
-	CostPerSolved    float64 `json:"cost_per_solved_cluster_usd"`
-	MedianWallSolved float64 `json:"median_wallclock_per_solved_cluster_sec"`
-	HasWallclock     bool    `json:"has_wallclock"`
+	Label                string  `json:"label"`
+	JobsDir              string  `json:"jobs_dir"`
+	Trials               int     `json:"trials"`
+	Exceptions           int     `json:"exceptions"`
+	LimitHits            int     `json:"limit_hits"`
+	InstancesScored      int     `json:"instances_scored"`
+	InstancesPassed      int     `json:"instances_passed"`
+	SingleTrialInstances int     `json:"single_trial_instances"`
+	UnscoredInstances    int     `json:"unscored_instances"`
+	ClustersScored       int     `json:"clusters_scored"`
+	ClustersPassed       int     `json:"clusters_passed"`
+	CostUSD              float64 `json:"cost_usd"`
+	CostKnown            bool    `json:"cost_known"`
+	CostPerSolved        float64 `json:"cost_per_solved_cluster_usd"`
+	MedianWallSolved     float64 `json:"median_wallclock_per_solved_cluster_sec"`
+	HasWallclock         bool    `json:"has_wallclock"`
 }
 
 // runScore drives the whole scorecard: suite join, void audit, cluster
@@ -556,7 +576,9 @@ func runScore(suiteRoot string, sweepArgs []sweepInput, pricesPath, outPrefix st
 				s.ClusterPass[c] = passed*2 > withData
 			}
 		}
-		summaries = append(summaries, summarize(s, clusters, prices))
+		summary := summarize(s, clusters, prices)
+		summary.UnscoredInstances = len(instances) - summary.InstancesScored
+		summaries = append(summaries, summary)
 	}
 
 	// pairwise inference over clusters scored in both sweeps
@@ -603,7 +625,10 @@ func summarize(s *sweepData, clusters map[string][]string, prices map[string]map
 		Label: s.Label, JobsDir: s.Dir,
 		Trials: s.TrialCount, Exceptions: s.Exceptions, LimitHits: s.LimitHits,
 	}
-	for _, pass := range s.InstPass {
+	for id, pass := range s.InstPass {
+		if len(s.Trials[id]) == 1 {
+			sum.SingleTrialInstances++
+		}
 		sum.InstancesScored++
 		if pass {
 			sum.InstancesPassed++
@@ -758,6 +783,14 @@ func renderScorecard(root string, nInstances int, clusterIDs []string, clusters 
 			cost, perSolved, wall)
 	}
 
+	for _, s := range summaries {
+		if s.SingleTrialInstances > 0 {
+			fmt.Fprintf(&b, "\n**%s** received only one reward on %d of %d tasks. Each needs two passing trials to pass. Run Harbor with `-k 3` in a fresh folder.\n", s.Label, s.SingleTrialInstances, nInstances)
+		}
+		if s.UnscoredInstances > 0 {
+			fmt.Fprintf(&b, "\n**%s** has no rewards for %d of %d tasks. These tasks are excluded from cluster votes. Check coverage before comparing runs.\n", s.Label, s.UnscoredInstances, nInstances)
+		}
+	}
 	b.WriteString("\n## Clusters\n\n| cluster | instances |")
 	for _, s := range sweeps {
 		fmt.Fprintf(&b, " %s |", s.Label)
