@@ -136,7 +136,7 @@ func (d digestFlag) image() string {
 func cmdBuild(args []string) error {
 	fs := flag.NewFlagSet("build", flag.ExitOnError)
 	out := fs.String("out", "", "output directory for the task suite")
-	since := fs.String("since", "", "only commits after this date (YYYY-MM-DD)")
+	since := fs.String("since", "", "commits from this timestamp (YYYY-MM-DD starts at midnight UTC)")
 	limit := fs.Int("limit", 0, "max test-touching commits to examine (0 = all)")
 	public := fs.Bool("public", false, "origin is public (open-book); recorded in instance metadata")
 	issueRepo := fs.String("issue-repo", "", issueRepoHelp)
@@ -185,7 +185,7 @@ func cmdBuild(args []string) error {
 
 func cmdMine(args []string) error {
 	fs := flag.NewFlagSet("mine", flag.ExitOnError)
-	since := fs.String("since", "", "only commits after this date (YYYY-MM-DD)")
+	since := fs.String("since", "", "commits from this timestamp (YYYY-MM-DD starts at midnight UTC)")
 	limit := fs.Int("limit", 0, "max test-touching commits to examine (0 = all)")
 	out := fs.String("out", "mined", "output directory for Harbor tasks")
 	probeOnly := fs.Bool("probe-only", false, "discovery + compile probe only (funnel survey)")

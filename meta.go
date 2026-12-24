@@ -131,19 +131,19 @@ func tomlMetadataSection(m Meta) string {
 		b.WriteString("container_verified = true\n")
 	}
 	if m.OriginVisibility != "" {
-		fmt.Fprintf(&b, "origin_visibility = %q\n", m.OriginVisibility)
+		fmt.Fprintf(&b, "origin_visibility = %s\n", tomlString(m.OriginVisibility))
 	}
 	if !m.ContainerVerified && m.OriginVisibility == "" {
 		b.WriteString("verified_host_only = true\n")
 	}
 	if m.InstructionClass != "" {
-		fmt.Fprintf(&b, "instruction_class = %q\n", m.InstructionClass)
+		fmt.Fprintf(&b, "instruction_class = %s\n", tomlString(m.InstructionClass))
 	}
 	if m.InstanceID != "" {
-		fmt.Fprintf(&b, "instance_id = %q\n", m.InstanceID)
+		fmt.Fprintf(&b, "instance_id = %s\n", tomlString(m.InstanceID))
 	}
 	if m.Cluster != "" {
-		fmt.Fprintf(&b, "cluster = %q\n", m.Cluster)
+		fmt.Fprintf(&b, "cluster = %s\n", tomlString(m.Cluster))
 	}
 	return b.String()
 }

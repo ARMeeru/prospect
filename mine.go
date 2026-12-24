@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type mineConfig struct {
@@ -72,6 +73,11 @@ func mine(cfg mineConfig) error {
 	repoName := filepath.Base(repo)
 	repoURL := publicRepoURL(strings.TrimSpace(must(git(repo, "config", "--get", "remote.origin.url"))))
 
+	// Git fills a missing time from the local clock. Use the same explicit
+	// cutoff for discovery and suite.json, leaving full timestamps alone.
+	if day, err := time.Parse(time.DateOnly, cfg.Since); err == nil {
+		cfg.Since = day.Format(time.RFC3339)
+	}
 	cands, err := discover(repo, cfg.Since, cfg.Limit)
 	if err != nil {
 		return err
@@ -166,6 +172,7 @@ func mine(cfg mineConfig) error {
 	emitted := 0
 	verified := 0
 	compiled := 0
+	usedPrefixes := make(map[string]bool)
 
 	for i := range cands {
 		cand := &cands[i]
@@ -210,7 +217,6 @@ func mine(cfg mineConfig) error {
 			compiled++
 			if cfg.ProbeOnly {
 				row.Skip = "probe-only"
-				rows = append(rows, row)
 				fmt.Printf("  probe-compile ✓\n")
 				return
 			}
@@ -231,6 +237,7 @@ func mine(cfg mineConfig) error {
 			if row.Verified {
 				verified++
 				cand.BaseImage = baseImage
+				cand.reserveID(usedPrefixes)
 				path, err := emitTask(cfg.Out, repo, repoName, repoURL, *cand, finalEnv)
 				if err != nil {
 					fmt.Printf("  emit failed: %s\n", printable(err.Error()))
