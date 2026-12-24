@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -54,6 +57,10 @@ import (
 var flakeRe = regexp.MustCompile(`(?i)(concurrent|waitgroup|race|mutex|goroutine|refresh|replay|serial|retry|flaky|timeout)`)
 
 var envErrRe = regexp.MustCompile(`(?i)(dial tcp|connection refused|no such host|connect: |i/o timeout)`)
+
+// maxWitnessLine is the most kept of one witness line, which go test writes as
+// "--- FAIL: TestX (0.01s)" and which ends up in meta.json and the report.
+const maxWitnessLine = 1 << 10
 
 var panicLineRe = regexp.MustCompile(`(?m)^panic: .*`)
 
@@ -119,6 +126,10 @@ func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
 					// Refuse schema-1 metadata before spending container time;
 					// task dirs without meta.json stay tolerated.
 					if _, err := loadMeta(dir); err != nil && !os.IsNotExist(err) {
+						return err
+					}
+					// A missing Dockerfile fails that task's build instead.
+					if _, err := taskDockerfile(dir); err != nil && !os.IsNotExist(err) {
 						return err
 					}
 					dirs = append(dirs, dir)
@@ -239,16 +250,16 @@ func reverifyOne(dir string) rvResult {
 			return res
 		}
 		witness, missing := failureWitness(baseLog, required)
-		var soloLogs string
+		var soloConnErr string
 		var failBoth []string
 		if len(missing) > 0 && panicked(baseLog) {
-			lines, logs, both, err := soloWitnesses(image, dir, supportDir, missing)
+			lines, connErr, both, err := soloWitnesses(image, dir, supportDir, missing)
 			if err != nil {
 				res.Verdict = "infra-error"
 				res.Note += fmt.Sprintf("trial %d: solo run: %v; ", t, err)
 				return res
 			}
-			soloLogs, failBoth = logs, both
+			soloConnErr, failBoth = connErr, both
 			// A test that stays missing returns below, before the note is used.
 			for _, n := range missing {
 				if !slices.Contains(soloNames, n) {
@@ -264,7 +275,7 @@ func reverifyOne(dir string) rvResult {
 			if len(required) > 0 {
 				reason = "missing witness for " + strings.Join(missing, ", ")
 			}
-			if envErrRe.MatchString(baseLog + "\n" + soloLogs) {
+			if soloConnErr != "" || envErrRe.MatchString(baseLog) {
 				res.Verdict = "needs-compose"
 				res.Note += fmt.Sprintf("base fails with service-connection error (no assertion witness: %s)", reason)
 			} else {
@@ -343,17 +354,17 @@ func panicked(log string) bool {
 
 // soloWitnesses runs each named test alone, on the base code and then with the
 // solution. It returns the base --- FAIL lines of the tests that fail that way
-// and pass with the solution, the logs of every run, and the tests that fail
-// both times: a test that needs another one to run first says nothing about the
-// fix. The names come from meta.json, which is untrusted, and end up in a shell
-// script, so a name go test wouldn't accept is never run. Neither is one that
-// leaves test.sh as it was.
-func soloWitnesses(image, dir, supportDir string, names []string) (lines, logs string, failBoth []string, err error) {
+// and pass with the solution, the first connection error in the logs of these
+// runs, and the tests that fail both times: a test that needs another one to run
+// first says nothing about the fix. The names come from meta.json, which is
+// untrusted, and end up in a shell script, so a name go test wouldn't accept is
+// never run. Neither is one that leaves test.sh as it was.
+func soloWitnesses(image, dir, supportDir string, names []string) (lines, connErr string, failBoth []string, err error) {
 	testSh, err := os.ReadFile(filepath.Join(dir, "tests", "test.sh"))
 	if err != nil {
 		return "", "", nil, err
 	}
-	var witnessed, output strings.Builder
+	var witnessed strings.Builder
 	for _, name := range names {
 		if !isTestName(name) {
 			continue
@@ -366,8 +377,9 @@ func soloWitnesses(image, dir, supportDir string, names []string) (lines, logs s
 		if err != nil {
 			return "", "", nil, fmt.Errorf("%s: %w", name, err)
 		}
-		fmt.Fprintln(&output, baseLog)
-		fmt.Fprintln(&output, fixLog)
+		if connErr == "" {
+			connErr = cmp.Or(envErrRe.FindString(baseLog), envErrRe.FindString(fixLog))
+		}
 		switch {
 		case baseReward == "0" && fixReward == "1":
 			line, _ := failureWitness(baseLog, []string{name})
@@ -376,7 +388,7 @@ func soloWitnesses(image, dir, supportDir string, names []string) (lines, logs s
 			failBoth = append(failBoth, name)
 		}
 	}
-	return witnessed.String(), output.String(), failBoth, nil
+	return witnessed.String(), connErr, failBoth, nil
 }
 
 // failureWitness asserts the base-direction failure is assertion-level
@@ -386,7 +398,7 @@ func soloWitnesses(image, dir, supportDir string, names []string) (lines, logs s
 // compare on the test name only.
 func failureWitness(baseLog string, testNames []string) (string, []string) {
 	matched := map[string]string{}
-	for _, line := range strings.Split(baseLog, "\n") {
+	for line := range strings.SplitSeq(baseLog, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "--- FAIL: ") {
 			continue
@@ -401,6 +413,9 @@ func failureWitness(baseLog string, testNames []string) (string, []string) {
 				continue
 			}
 			if name == n || strings.HasPrefix(name, n+"/") {
+				if len(line) > maxWitnessLine {
+					line = strings.ToValidUTF8(line[:maxWitnessLine], "")
+				}
 				matched[n] = line
 			}
 		}
@@ -516,15 +531,68 @@ func sanitizeTag(name string) string {
 // this build has. Another task, or another prospect run, can move tag to a
 // different image at any time, and Docker may then delete the one it had. tag
 // stays on the image between runs so that the next build is fast.
+//
+// The Dockerfile goes in on stdin, so what gets built is exactly what
+// taskDockerfile checked, and a Dockerfile or Containerfile in the folder is
+// ignored.
 func rvBuildImage(tag, dir string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
-	defer cancel()
+	df, err := taskDockerfile(dir)
+	if err != nil {
+		return "", err
+	}
 	image := tag + ":" + rand.Text()
-	build := exec.CommandContext(ctx, "docker", "build", "--rm", "-q", "-t", tag, "-t", image, filepath.Join(dir, "environment"))
-	if out, err := build.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("docker build: %s", firstLines(string(out), 3))
+	out, err := runDocker(25*time.Minute, df, "build", "--rm", "-q", "-t", tag, "-t", image, "-f", "-", filepath.Join(dir, "environment"))
+	if errors.Is(err, errDockerStopped) {
+		return "", fmt.Errorf("docker build: %w", err)
+	}
+	if err != nil {
+		return "", fmt.Errorf("docker build: %s", firstLines(out, 3))
 	}
 	return image, nil
+}
+
+// maxDockerOutput is the most output kept from one docker command. A trial
+// prints the base log, which the task controls. It is a variable for the tests.
+var maxDockerOutput = 16 << 20
+
+// errDockerStopped is returned when runDocker stopped the command itself.
+var errDockerStopped = errors.New("stopped")
+
+// runDocker runs docker with args and stdin and returns its combined output. It
+// stops the command after timeout, or once it has printed more than
+// maxDockerOutput.
+func runDocker(timeout time.Duration, stdin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	out := &cappedBuffer{limit: maxDockerOutput, full: cancel}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), out, out
+	err := cmd.Run()
+	switch {
+	case out.over:
+		return "", fmt.Errorf("%w: it printed more than %d MB", errDockerStopped, maxDockerOutput>>20)
+	case ctx.Err() != nil:
+		return "", fmt.Errorf("%w: it ran for more than %v", errDockerStopped, timeout)
+	}
+	return out.buf.String(), err
+}
+
+// cappedBuffer keeps up to limit bytes. The write that would pass the limit
+// fails and calls full.
+type cappedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+	full  func()
+	over  bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.over || b.buf.Len()+len(p) > b.limit {
+		b.over = true
+		b.full()
+		return 0, errDockerStopped
+	}
+	return b.buf.Write(p)
 }
 
 // rvRemoveImage removes the name rvBuildImage returned. The image itself stays
@@ -566,7 +634,7 @@ tail -40 /tmp/fix.log
 	if err != nil {
 		return "", "", "", "", err
 	}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if strings.HasPrefix(line, "RVBASE=") {
 			fmt.Sscanf(line, "RVBASE=%s RVFIX=%s", &baseReward, &fixReward)
 		}
@@ -605,7 +673,7 @@ echo "RVCODE=$CR"
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if strings.HasPrefix(line, "RVCODE=") {
 			return strings.TrimSpace(strings.TrimPrefix(line, "RVCODE=")), nil
 		}
@@ -619,42 +687,60 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// rvLimitCheck runs after a trial's script. Docker reports nothing when the
+// kernel kills a process inside the container for memory, or refuses it a new
+// one, so the trial would look like a task whose tests fail. The files are
+// missing under cgroup v1, where a hit limit stays unnoticed.
+const rvLimitCheck = `
+status=$?
+hit=$(
+  awk '$1 == "oom_kill" && $2 > 0 { print "memory" }' /sys/fs/cgroup/memory.events 2>/dev/null
+  awk '$1 == "max" && $2 > 0 { print "process" }' /sys/fs/cgroup/pids.events 2>/dev/null
+)
+if [ -n "$hit" ]; then printf '\nRVLIMIT=%s\n' "$(echo $hit)"; fi
+exit $status
+`
+
 // rvContainer runs script in a fresh container with the task's tests and
 // solution mounted read-only (plus staged support files at /support when
 // supportDir is set) and returns the combined output.
 func rvContainer(image, dir, supportDir, script string) (string, error) {
-	logsDir, err := os.MkdirTemp("", "prospect-rv-logs-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(logsDir)
-	name := "prospect-rvc-" + strings.TrimPrefix(filepath.Base(logsDir), "prospect-rv-logs-")
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", rvRunArgs(name, image, dir, logsDir, supportDir, script)...)
-	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		// The timeout kills the docker client, not the container.
+	name := "prospect-rvc-" + strings.ToLower(rand.Text())
+	out, err := runDocker(20*time.Minute, "", rvRunArgs(name, image, dir, supportDir, script+rvLimitCheck)...)
+	if errors.Is(err, errDockerStopped) {
+		// That stopped the docker client, not the container.
 		removeContainer(name)
-		return "", fmt.Errorf("container timeout")
+		return "", fmt.Errorf("docker run: %w", err)
+	}
+	if i := strings.LastIndex(out, "\nRVLIMIT="); i >= 0 {
+		return "", fmt.Errorf("the container hit its limit (%s)", firstLines(out[i+len("\nRVLIMIT="):], 1))
+	}
+	// systemd can stop the whole container once one process in it is killed for
+	// memory, and then rvLimitCheck doesn't run.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 137 {
+		return "", fmt.Errorf("the container was killed, probably at its memory limit")
 	}
 	if err != nil {
-		return "", fmt.Errorf("docker run: %v: %s", err, firstLines(string(out), 3))
+		return "", fmt.Errorf("docker run: %v: %s", err, firstLines(out, 3))
 	}
-	return string(out), nil
+	return out, nil
 }
 
 // rvRunArgs builds the docker run arguments for one trial. The task's tests,
 // solution and support files are mounted read-only: code running in the
 // trial must not be able to change the files later trials and the shipped
 // task use. Capabilities stay at Docker's default, as in Harbor, so a verdict
-// holds where the task later runs.
-func rvRunArgs(name, image, dir, logsDir, supportDir, script string) []string {
+// holds where the task later runs. The memory and process limits are meant to
+// stop a runaway task, not to be reached by a normal test run, and they apply to
+// each worker's container. CPU time and disk space have no limit of their own.
+func rvRunArgs(name, image, dir, supportDir, script string) []string {
 	args := []string{"run", "--rm", "--name", name,
 		"--security-opt=no-new-privileges",
+		"--memory=4g", "--memory-swap=4g", "--pids-limit=4096",
+		"--tmpfs", "/logs:size=64m",
 		"-v", filepath.Join(dir, "tests") + ":/tests:ro",
-		"-v", filepath.Join(dir, "solution") + ":/solution:ro",
-		"-v", logsDir + ":/logs"}
+		"-v", filepath.Join(dir, "solution") + ":/solution:ro"}
 	if supportDir != "" {
 		args = append(args, "-v", supportDir+":/support:ro")
 	}
