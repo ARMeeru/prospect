@@ -2,11 +2,13 @@
 
 Turns your Go repository's fix history into benchmark tasks for coding agents, saved in [Harbor](https://github.com/harbor-framework/harbor) format.
 
-Every merged commit that touched both source and tests is a small, self-contained proof of work: someone changed the code, added tests, and those tests pass. prospect walks that history, checks out the parent of each such commit, adds the tests the fix introduced, and keeps only the instances where those tests compile against the old code and actually fail on it. The fix itself becomes the reference solution. What comes out the other end is a Harbor task directory per fix, with instruction, environment, hidden tests, and reference patch, ready to run against any agent Harbor supports.
+prospect looks for commits that add Go test or fuzz functions. For a change that includes both code and tests, it checks out the parent, adds the tests and checks whether they compile. It keeps the task if the graded run fails before the change and passes after it. Each task includes the starting code, an instruction, hidden tests and a reference solution.
+
+[Try it on five Echo tasks](#quickstart) or [download the 47-task suite](https://github.com/ARMeeru/prospect/releases/tag/suite-echo-2026-12-23). You can run the download in Harbor without mining a repository.
 
 ## Why
 
-Public benchmarks tell you how agents do on someone else's tasks. That's useful for picking a model off a leaderboard and mostly useless for picking one for your codebase. If your real question is "which model handles our kind of work," the honest answer comes from testing on fixes from your own history, where the tests already exist and the correct answer is known.
+If you're deciding which coding agent to use on your team, you can ask each one to make the same changes your team made and grade them with the tests you wrote. Review the tasks first. A test can require something the instruction never mentions, or let an incomplete fix pass.
 
 ## Results
 
@@ -14,13 +16,15 @@ The current example suite is [labstack/echo](https://github.com/labstack/echo) a
 
 | stage | count |
 |---|---|
-| test-touching candidates since 2025-12-01 | 79 |
+| non-merge commits touching Go test files since 2025-12-01 UTC | 107 |
+| candidates with new test or fuzz functions | 79 |
+| eligible for the compile probe | 73 |
 | compile-probe survivors | 49 |
 | emitted, failing before the fix and passing after it | 47 |
 | container-verified | 47 |
 | clusters | 20 |
 
-All 47 also build from a pinned base image. 18 of the instructions are only a commit title, 17 tasks have tests that want something the instruction doesn't say, and some tests are weaker than the fix they check. The [datasheet](docs/datasheets/labstack-echo.md) lists the problems we know of. You can [download the tasks](https://github.com/ARMeeru/prospect/releases/tag/suite-echo-2026-12-23).
+All 47 build from a pinned base image. For 18 tasks the only description is a commit title. In a [review of the instructions and hidden tests](docs/datasheets/labstack-echo.md#instructions-and-hidden-tests), two AI models classified 24 tasks as described, 17 as underspecified and 6 as borderline. In each of those 23 underspecified or borderline tasks, at least one fix that followed the instruction failed a hidden test. The 24 described tasks are in 12 clusters and were sorted by reading only.
 
 ### First survey, August 2026
 
@@ -37,7 +41,9 @@ These numbers come from an earlier version of prospect. They cover 292 instances
 | [jackc/pgx](https://github.com/jackc/pgx) | 94 | 58 | 31 |
 | **total** | | | **292** |
 
-Two honesty notes on these numbers. First, instances that share reference tests measure the same thing, so they're clustered at analysis time; fiber's 203 instances are really about 24 independent observations. Second, every instance above passed mine's check on the host: the new tests compile against the old code, fail on it, and pass on the fix. That check looks only at the exit code of `go test`. Re-verification in containers also records a failure witness, a `--- FAIL` from a graded test on the old code, which rules out a build error but doesn't show why the test failed; the failure-witness caveat below covers what this misses. In this survey, container re-verification covers echo (16 of 16), pgx (30 of 31, one discarded) and a 24-instance sample of fiber; the [datasheets](docs/datasheets) have the details.
+Tasks connected by shared test files count as one cluster in the analysis. Fiber's 203 instances formed about 24 clusters. Sharing a file doesn't mean two tests check the same behaviour, and separate files don't guarantee independent observations.
+
+Every instance above passed the host check, which looks at the exit code of `go test`. Container re-verification also looks for a `--- FAIL` line from a graded test on the old code. In this survey, container re-verification covered Echo (16 of 16), pgx (30 of 31, one discarded) and a 24-instance sample of Fiber. The [datasheets](docs/datasheets) have the details.
 
 ## What you need
 
@@ -55,15 +61,16 @@ Two honesty notes on these numbers. First, instances that share reference tests 
 ## Install
 
 ```bash
-go install github.com/ARMeeru/prospect@latest  # installs into GOBIN, or $(go env GOPATH)/bin; put that on your PATH
-go build -o prospect .                         # or build from a checkout, and run it as ./prospect
+go install github.com/ARMeeru/prospect@latest
 ```
+
+Put `GOBIN` on your `PATH`, or use `$(go env GOPATH)/bin` if `GOBIN` is unset. To build from a checkout, run `go build -o prospect .` and use `./prospect`.
 
 Mining compiles and runs the repository's tests on your machine, as you, so only mine a repository you trust.
 
 ## Quickstart
 
-This builds a small suite from the last fixes before Echo v5.5.0 and checks it in Harbor. It needs everything in the table above. Leave out `--issue-repo` if you don't use `gh`.
+Start in an empty directory. This builds a small suite from Echo v5.5.0 and checks it in Harbor. It needs the tools above, including Docker Compose. Leave out `--issue-repo` if you don't use `gh`. Check `suite/suite.json` for skipped stages.
 
 ```bash
 git clone --branch v5.5.0 https://github.com/labstack/echo
@@ -81,9 +88,24 @@ prospect score --suite ./suite ORACLE=./jobs/oracle NOP=./jobs/nop
 | ORACLE | 15 | 5/5 | 4/4 |
 | NOP | 15 | 0/5 | 0/4 |
 
-`-k 3` matters: `score` passes a task only when at least two of its trials pass. To test a model, replace `oracle` with one of Harbor's agents, add `-m`, and give the run its own `-o` folder. `score` adds up every run it finds in a folder, so a model that shares one with `oracle` gets credit for the reference fix. Four clusters only show that the suite works; comparing models takes a larger one. A [workflow](.github/workflows/quickstart.yml) runs these commands on Docker on an amd64 GitHub runner and checks for these numbers, which takes about 20 minutes.
+Keep `-k 3`. The [download](https://github.com/ARMeeru/prospect/releases/tag/suite-echo-2026-12-23) uses one trial per task to check the controls in Harbor. `prospect score` needs two passing trials per task, so with that setup even a perfect agent scores zero.
+
+To compare a model with the controls, replace `AGENT` and `MODEL` with names your Harbor agent accepts. Use a fresh output directory for each run. The comparison goes to `comparison.md` and `comparison.json`.
+
+```bash
+harbor run -p ./suite -a AGENT -m MODEL -k 3 -n 2 -o ./jobs/model-a -y -q
+prospect score --suite ./suite --out comparison ORACLE=./jobs/oracle NOP=./jobs/nop MODEL_A=./jobs/model-a
+```
+
+Four clusters are enough to check the setup. Comparing models takes a larger suite. A [workflow](.github/workflows/quickstart.yml) checks the two controls on Docker on an amd64 GitHub runner in about 20 minutes.
 
 The quickstart also passed on podman on an arm64 laptop, with `-e podman` added to both `harbor` commands and a `docker` wrapper for `prospect` that calls podman with SELinux labels off.
+
+## Reading a scorecard
+
+- Give each agent or model its own directory. `score` stops when it finds two in one. v0.2.1 and earlier add them up, so a model that shares a directory with `oracle` gets credit for the reference fix. Runs of the same agent and model still count together, and extra attempts make two passes easier to reach.
+- A cluster passes when more than half its scored tasks pass. A tie fails. A task with no rewards drops out of the vote. The scorecard says when tasks have one reward or none; check that and the exceptions before comparing runs. Two or more detected rate limits void a sweep.
+- Comparisons pair clusters scored in both runs. If different tasks are missing from the same cluster, the votes can cover different work. Use the same suite and trial count for every agent and investigate missing results before interpreting the comparison.
 
 ## Commands
 
@@ -105,19 +127,21 @@ prospect audit <harbor-jobs-dir> --origin <repo-slug>  # leak audit for closed-b
 
 Every task builds from `golang:1.26-alpine`, pinned by digest when the suite is mined. `mine` and `build` ask Docker Hub for the current digest and record the full reference in `suite.json` as `base_image`. If the lookup fails they stop before writing any task. `--base-image-digest sha256:...` skips the lookup and uses the digest you give. To move a suite to a newer image, mine it again into an empty directory: a task that the new run does not emit keeps its old `FROM` line. Suites mined before pinning stay unpinned. The packages installed with `apk add` are not pinned, so their versions can still differ between two builds.
 
-`build` skips the issues stage unless you pass `--issue-repo OWNER/REPO`. The standalone `issues` command requires the same flag. Choose the repository yourself. Both commands use your `gh` login on github.com and check the task sources against that repository before fetching PRs and issues. Issue text becomes part of the suite, so review it before sharing.
+`build` skips the issues stage unless you pass `--issue-repo OWNER/REPO`. The standalone `issues` command requires the same flag. Choose the repository yourself. Both commands use your `gh` login on github.com and check the task sources against that repository before fetching PRs and issues. Issue text becomes part of the suite, so review it before sharing. A failed lookup stops the build. To carry on from there, run the same command with `--skip mine,reverify`.
 
-Each sweep should also go through `scripts/dogfood-run.sh`, which records the tool commit, the Harbor version and a hash of the task Dockerfiles in a ledger, and audits closed-book transcripts for fetches from the private origin when `AUDIT_ORIGIN` is set.
+Use a fresh output directory when changing the suite or time window. An earlier run can leave tasks behind. A plain `--since` date means 00:00 UTC. In v0.2.1 and earlier, git filled in the current local time, so use a full timestamp such as `2025-12-01T00:00:00Z` with those versions.
+
+Record the prospect and Harbor versions, suite, model settings and trial count with each result. The optional `scripts/dogfood-run.sh` is specific to Claude Code. It records the tool commit, Harbor version and a hash of the task Dockerfiles. For private suites, run `prospect audit` explicitly. The script skips that check for directory names it associates with public repositories.
 
 ## What it measures (and doesn't)
 
-This is a benchmark of specified changes: "here is the change, implement it correctly on this codebase." That's the dominant real-world use of coding agents, and it's what the data measures cleanly. It is *not* a bug-diagnosis benchmark: tasks where the agent must find the bug from a symptom are a different pipeline (mining from issue reports instead of fix commits) and may come later.
+Most instructions describe a change using the fix commit's own words. When a pull request links a usable issue and you run the `issues` stage, the agent gets the issue text instead. That can require diagnosing a symptom. The August survey had 12 such tasks out of 294 emitted, and the current Echo suite has 11 out of 47.
 
-Two structural facts to keep in mind. The compile probe deliberately throws away fixes where the new tests can't compile against the old interfaces, so the suite systematically excludes the hairy, architectural work where agents differ most. And instances whose tests reference the origin repo are open-book for any agent with network access, so those are marked `origin_visibility: public` and shouldn't be used for cross-vendor rankings. Instances from private repos are closed-book (the origin 404s for tokenless agents), and that's the column to trust.
+The compile probe filters out changes whose new tests need an API the old code lacks. The remaining tasks measure whether an agent can satisfy the selected tests on that snapshot. Inspect both the instructions and the tests before using scores to choose a model.
+
+An agent may have seen public fixes in training or may look them up. Use `--public` for public repositories. A private repository only gives you a closed-book evaluation if the agent cannot retrieve the fix. The visibility label records your choice. Nothing enforces it.
 
 Every test the fix adds is graded. Those that already pass on the old code can't show the fix happened; they stay as regression guards and are listed as `base_passing_tests` in `meta.json` and `results.json`. Graded tests run without `-race`. A race report depends on goroutine scheduling, so a task could pass one run and fail the next, and verification needs the same result on the host, in reverify and in every trial. Reverify runs three trials (five for concurrency-prone tasks) and marks a task `container-verified` only if the old code fails and the fix passes in every trial; mixed results are `flaky` and are not container-verified. Fixes that only a race-enabled run catches aren't measured.
-
-Bug-fix diagnosis tasks do exist here, but only for repos where contributors link issues in their PRs (`Fixes #N`); the instruction then comes from the issue text instead of the fix description. 12 of the 294 instances in the August survey are in that class, and 11 of the 47 in the current Echo suite. If your team adopts issue linkage, your own mined suite grows that class automatically.
 
 ## Caveats
 
