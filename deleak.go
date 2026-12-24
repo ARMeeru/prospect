@@ -2,11 +2,15 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -49,29 +53,127 @@ func stripDirectives(body string) string {
 	return strings.TrimSpace(out.String())
 }
 
-// changedSymbols extracts Go function/method names appearing in the fix
-// commit's non-test diff hunk headers.
+type changedLine struct {
+	line    int
+	removed bool
+}
+
+// changedLines returns the post-fix line positions of the lines a diff adds or
+// removes. Context lines are skipped: a hunk header names the nearest function
+// declared before the hunk, and a hunk carries three context lines before the
+// change, so neither can name the symbol the change is in (issue #12). A
+// removal points at the next surviving line; the enclosingFunction check uses
+// the surviving lines on both sides of it.
+func changedLines(diff string) []changedLine {
+	var lines []changedLine
+	hunkRe := regexp.MustCompile(`^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@`)
+	inHunk := false
+	newLine := 0
+	for _, line := range strings.Split(diff, "\n") {
+		if m := hunkRe.FindStringSubmatch(line); m != nil {
+			inHunk = true
+			n, err := strconv.Atoi(m[1])
+			if err != nil {
+				inHunk = false
+				continue
+			}
+			newLine = n
+			continue
+		}
+		if !inHunk {
+			continue
+		}
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case '+':
+			lines = append(lines, changedLine{line: newLine})
+			newLine++
+		case '-':
+			lines = append(lines, changedLine{line: newLine, removed: true})
+		case ' ':
+			newLine++
+		case '\\':
+			// "\ No newline at end of file" marks the previous line, not a new one.
+		default:
+			inHunk = false
+		}
+	}
+	return lines
+}
+
+// enclosingSymbols returns the names of the top-level functions and methods
+// that cover the changed lines. An added line counts when it is inside a
+// function. A removed line counts only when the surviving lines on both sides
+// are inside the same function, so deleting a top-level declaration or a
+// whole function does not borrow the neighbouring function's name.
+func enclosingSymbols(src string, changes []changedLine) []string {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "src.go", src, 0)
+	if err != nil {
+		return nil
+	}
+	type fnRange struct {
+		name       string
+		start, end int
+	}
+	var fns []fnRange
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		if len(fn.Name.Name) <= 3 {
+			continue
+		}
+		fns = append(fns, fnRange{
+			name:  fn.Name.Name,
+			start: fset.PositionFor(fn.Pos(), false).Line,
+			end:   fset.PositionFor(fn.End(), false).Line,
+		})
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, c := range changes {
+		for _, fn := range fns {
+			hit := false
+			if c.removed {
+				hit = fn.start <= c.line-1 && c.line-1 <= fn.end &&
+					fn.start <= c.line && c.line <= fn.end
+			} else {
+				hit = fn.start <= c.line && c.line <= fn.end
+			}
+			if hit && !seen[fn.name] {
+				seen[fn.name] = true
+				names = append(names, fn.name)
+			}
+		}
+	}
+	return names
+}
+
+// changedSymbols extracts the Go function and method names that enclose the
+// lines the fix commit changes in each non-test source file. Symbols come from
+// go/parser on the post-fix file, so a change that directly follows another
+// function's definition names the function it is in (issue #12).
 func changedSymbols(repo, fixSha string, srcFiles []string) ([]string, error) {
 	seen := map[string]bool{}
-	hunkRe := regexp.MustCompile(`^@@ .* @@ ?(.*)$`)
-	symRe := regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\(`)
 	for _, f := range srcFiles {
-		out, err := git(repo, "show", fixSha, "--", f)
+		diff, err := git(repo, "show", fixSha, "--", f)
 		if err != nil {
 			return nil, err
 		}
-		for _, line := range strings.Split(out, "\n") {
-			if !strings.HasPrefix(line, "@@ ") {
-				continue
-			}
-			if m := hunkRe.FindStringSubmatch(line); m != nil {
-				for _, s := range symRe.FindAllStringSubmatch(m[1], -1) {
-					name := strings.TrimSuffix(s[1], "(")
-					if len(name) > 3 && !seen[name] {
-						seen[name] = true
-					}
-				}
-			}
+		changes := changedLines(diff)
+		if len(changes) == 0 {
+			continue
+		}
+		src, err := git(repo, "show", fixSha+":"+f)
+		if err != nil {
+			continue
+		}
+		for _, name := range enclosingSymbols(src, changes) {
+			seen[name] = true
 		}
 	}
 	var syms []string
