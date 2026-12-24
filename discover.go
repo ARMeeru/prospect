@@ -34,6 +34,7 @@ type candidate struct {
 	BasePassing  []string
 	VerifierLint []string // test files flagged for message-text assertions
 	BaseImage    string   // the Dockerfile's FROM reference, set by mine
+	idQualifier  string   // distinguishes fixes with the same Harbor trial prefix
 	// status fields
 	compiles   bool
 	beforePass bool // behavioral result on base (want false)
@@ -245,5 +246,27 @@ func (c candidate) id() string {
 	if len(slug) > 40 {
 		slug = slug[:40]
 	}
-	return fmt.Sprintf("%s-pr%d-%s", c.Kind, c.PRNumber, slug)
+	return fmt.Sprintf("%s-%spr%d-%s", c.Kind, c.idQualifier, c.PRNumber, slug)
+}
+
+// Harbor keeps only the first 32 characters in trial names. Reserve that
+// prefix before writing a task so repeated titles cannot replace an earlier
+// task or make the scorecard join ambiguous.
+func (c *candidate) reserveID(used map[string]bool) {
+	for n := 1; ; n++ {
+		id := c.id()
+		prefix := strings.TrimRight(id[:min(32, len(id))], "_-")
+		ambiguous := false
+		for other := range used {
+			if strings.HasPrefix(other, prefix) || strings.HasPrefix(prefix, other) {
+				ambiguous = true
+				break
+			}
+		}
+		if !ambiguous {
+			used[prefix] = true
+			return
+		}
+		c.idQualifier = fmt.Sprintf("%d-%s-", n, short(c.FixSHA))
+	}
 }

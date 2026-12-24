@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/token"
 	"os"
@@ -45,12 +46,13 @@ func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv 
 	var toml strings.Builder
 	toml.WriteString("schema_version = \"1\"\n")
 	if repoURL != "" && cand.PRNumber > 0 {
-		fmt.Fprintf(&toml, "source = %q\n", fmt.Sprintf("%s/pull/%d", strings.TrimSuffix(repoURL, ".git"), cand.PRNumber))
+		source := fmt.Sprintf("%s/pull/%d", strings.TrimSuffix(repoURL, ".git"), cand.PRNumber)
+		fmt.Fprintf(&toml, "source = %s\n", tomlString(source))
 	}
 	toml.WriteString("\n[task]\n")
-	fmt.Fprintf(&toml, "name = %q\n", "prospect/"+cand.id())
+	fmt.Fprintf(&toml, "name = %s\n", tomlString("prospect/"+cand.id()))
 	toml.WriteString("version = \"1.0.0\"\n")
-	fmt.Fprintf(&toml, "description = %q\n", oneLine(cand.Subject))
+	fmt.Fprintf(&toml, "description = %s\n", tomlString(oneLine(cand.Subject)))
 	toml.WriteString("authors = [{ name = \"prospect\" }]\n")
 	fmt.Fprintf(&toml, "keywords = [%s]\n", quotedList([]string{"mined", "go", repoName}))
 	fmt.Fprintf(&toml, "\n[verifier]\ntimeout_sec = 900\n")
@@ -58,7 +60,7 @@ func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv 
 	if len(finalEnv) > 0 {
 		toml.WriteString("\n[verifier.env]\n")
 		for _, k := range sortedKeys(finalEnv) {
-			fmt.Fprintf(&toml, "%s = %q\n", k, finalEnv[k])
+			fmt.Fprintf(&toml, "%s = %s\n", k, tomlString(finalEnv[k]))
 		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "task.toml"), []byte(toml.String()), 0o644); err != nil {
@@ -424,9 +426,16 @@ func shellPkgPaths(pkgs []string) string {
 	return b.String()
 }
 
+// JSON's string encoder uses escapes TOML accepts. TOML also requires
+// escaping DEL, which the JSON encoder leaves literal.
+func tomlString(s string) string {
+	raw, _ := json.Marshal(s)
+	return strings.ReplaceAll(string(raw), "\x7f", `\u007f`)
+}
+
 func quotedList(xs []string) string {
 	for i, x := range xs {
-		xs[i] = fmt.Sprintf("%q", x)
+		xs[i] = tomlString(x)
 	}
 	return strings.Join(xs, ", ")
 }
@@ -435,7 +444,11 @@ func oneLine(s string) string {
 	s = strings.ReplaceAll(s, "\"", "'")
 	s = strings.ReplaceAll(s, "\n", " ")
 	if len(s) > 200 {
-		s = s[:200]
+		end := 200
+		for end > 0 && !utf8.RuneStart(s[end]) {
+			end--
+		}
+		s = s[:end]
 	}
 	return s
 }

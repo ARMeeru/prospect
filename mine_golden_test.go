@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,7 +11,116 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
+
+func TestMineSinceAndProbeRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go build on a fixture repository")
+	}
+	r := newTestRepo(t, "since")
+	r.write("go.mod", "module example.com/fixturedata\n\ngo 1.24\n")
+	r.write("count.go", countGo)
+	r.commit("2026-02-01T23:59:59Z", "init")
+	r.write("count.go", strings.Replace(countGo, "return n", "return n + 1", 1))
+	r.write("count_test.go", countCapTest)
+	r.commit("2026-02-02T00:00:00Z", "fix: count")
+	for _, zone := range []string{"Pacific/Honolulu", "Pacific/Kiritimati"} {
+		t.Run(zone, func(t *testing.T) {
+			t.Setenv("TZ", zone)
+			out := t.TempDir()
+			if err := mine(mineConfig{Repo: r.root, Out: out, Since: "2026-02-02", ProbeOnly: true, AllowHostExec: true}); err != nil {
+				t.Fatal(err)
+			}
+			m, err := loadManifest(out)
+			if err != nil || m == nil {
+				t.Fatalf("manifest: %v", err)
+			}
+			if m.Since != "2026-02-02T00:00:00Z" {
+				t.Errorf("since = %q, want UTC midnight", m.Since)
+			}
+			var rows []resultRow
+			if err := json.Unmarshal([]byte(mustRead(t, filepath.Join(out, "results.json"))), &rows); err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 || !rows[0].Compiles || rows[0].Skip != "probe-only" {
+				t.Errorf("want exactly one compiled probe at midnight, got %+v", rows)
+			}
+		})
+	}
+}
+
+func TestMineTrialPrefixes(t *testing.T) {
+	for _, subjects := range [][]string{
+		{"count", "count again"},
+		{"count again", "count"},
+		{"改正", "count"},
+		{"a very long title shared by two commits", "a very long title shared by three commits"},
+		{"a very long title shared by two commits", "a very long title shared beyond here"},
+	} {
+		used := map[string]bool{}
+		var tasks []scoreInstance
+		for _, subject := range subjects {
+			c := candidate{Kind: fixPair, Subject: subject, FixSHA: "abcdef123456"}
+			c.reserveID(used)
+			tasks = append(tasks, scoreInstance{ID: c.id()})
+		}
+		j := newJoiner(tasks)
+		for _, task := range tasks {
+			trial := strings.TrimRight(task.ID[:min(32, len(task.ID))], "_-") + "__abcdefg"
+			if got, err := j.match(trial); err != nil || got != task.ID {
+				t.Errorf("trial %s matched %q, want %q: %v", trial, got, task.ID, err)
+			}
+		}
+	}
+}
+
+func TestMineRepeatedSubject(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go test on a fixture repository")
+	}
+	r := newTestRepo(t, "repeated")
+	r.write("go.mod", "module example.com/fixturedata\n\ngo 1.24\n")
+	r.write("count.go", countGo)
+	r.commit("2026-02-01T00:00:00Z", "init")
+	for i := 1; i <= 2; i++ {
+		r.write("count.go", strings.Replace(countGo, "return n", fmt.Sprintf("if n == %d { return 0 }; return n", i), 1))
+		r.write(fmt.Sprintf("count%d_test.go", i), fmt.Sprintf("package fixturedata\nimport \"testing\"\nfunc TestCount%d(t *testing.T){if Count(%d)!=0 { t.Fatal() }}", i, i))
+		r.commit(fmt.Sprintf("2026-02-0%dT00:00:00Z", i+1), "fix: count")
+	}
+	out := t.TempDir()
+	if err := mine(mineConfig{Repo: r.root, Out: out, AllowHostExec: true, BaseImage: pinnedA}); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := filepath.Glob(filepath.Join(out, "*", "meta.json"))
+	if err != nil || len(paths) != 2 {
+		t.Fatalf("want a task for each fix, got %v, %v", paths, err)
+	}
+	seen := map[string]bool{}
+	for _, path := range paths {
+		m, err := loadMeta(filepath.Dir(path))
+		if err != nil || seen[m.Fix] || m.InstanceID != filepath.Base(filepath.Dir(path)) {
+			t.Fatalf("duplicate or misnamed task: %+v, %v", m, err)
+		}
+		seen[m.Fix] = true
+	}
+}
+
+func TestMineTaskDescription(t *testing.T) {
+	r := totalRepo(t, "ci.yml", "{}", "a_test.go", "fix: ring \a and \v and \x7f "+strings.Repeat("界", 90), nil)
+	c, err := discover(r.root, "", 0)
+	if err != nil || len(c) != 1 {
+		t.Fatalf("candidates: %v, %v", c, err)
+	}
+	dir, err := emitTask(t.TempDir(), r.root, "example", "", c[0], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toml := mustRead(t, filepath.Join(dir, "task.toml"))
+	if !strings.Contains(toml, `description = "fix: ring \u0007 and \u000b and \u007f `) || strings.Contains(toml, `\x`) || strings.ContainsRune(toml, utf8.RuneError) || strings.Contains(toml, `\ufffd`) {
+		t.Fatalf("invalid or truncated TOML description: %s", toml)
+	}
+}
 
 // dirManifest returns one "sha256  relpath" line per file under root,
 // sorted by path. Byte-identity of the manifest implies byte-identity of
