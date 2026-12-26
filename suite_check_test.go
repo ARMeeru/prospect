@@ -72,7 +72,7 @@ func TestStagesRefuseSymlinkedSuiteFiles(t *testing.T) {
 		"dedup":    runDedup,
 		"issues":   func(root string) error { return runIssues(root, "team/project") },
 		"migrate":  runMigrate,
-		"reverify": func(root string) error { return runReverify([]string{root}, 1, nil) },
+		"reverify": func(root string) error { return runReverify([]string{root}, 1, nil, 0) },
 		"build": func(root string) error {
 			skip := map[string]bool{}
 			for _, s := range buildStages {
@@ -148,7 +148,7 @@ func TestReverifyRefusesSymlinkWithoutMeta(t *testing.T) {
 		},
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	err := runReverify([]string{root}, 1, nil)
+	err := runReverify([]string{root}, 1, nil, 0)
 	if err == nil || !strings.Contains(err.Error(), "is a symlink") {
 		t.Errorf("err = %v, want a symlink error", err)
 	}

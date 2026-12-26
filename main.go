@@ -142,14 +142,15 @@ func cmdBuild(args []string) error {
 	issueRepo := fs.String("issue-repo", "", issueRepoHelp)
 	skip := fs.String("skip", "", "comma-separated stages to skip (mine,reverify,deleak,issues,dedup)")
 	jobs := fs.Int("jobs", 2, "concurrent reverify builds/trials")
+	hunks := fs.Int("hunks", 0, hunksHelp)
 	allowHostExec := fs.Bool("allow-host-exec", false, "confirm the repo is trusted: mine runs its build and tests on this machine")
 	var envs kvList
 	fs.Var(&envs, "env", envHelp)
 	var baseDigest digestFlag
 	fs.Var(&baseDigest, "base-image-digest", baseImageDigestHelp)
-	pos := parseHoisted(fs, args, map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "env": true, "issue-repo": true, "base-image-digest": true})
+	pos := parseHoisted(fs, args, map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "hunks": true, "env": true, "issue-repo": true, "base-image-digest": true})
 	if len(pos) < 1 || *out == "" {
-		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> --allow-host-exec [--since DATE] [--limit N] [--public] [--issue-repo OWNER/REPO] [--skip stage,...] [--env KEY=VALUE]... [--base-image-digest sha256:...]")
+		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> --allow-host-exec [--since DATE] [--limit N] [--public] [--issue-repo OWNER/REPO] [--skip stage,...] [--hunks N] [--env KEY=VALUE]... [--base-image-digest sha256:...]")
 		os.Exit(2)
 	}
 	skips := map[string]bool{}
@@ -178,7 +179,7 @@ func cmdBuild(args []string) error {
 	env := envFlags(envs)
 	return runBuild(buildConfig{
 		Repo: pos[0], Out: *out, Since: *since, Limit: *limit,
-		Public: *public, Skip: skips, Env: env, Jobs: *jobs, IssueRepo: *issueRepo,
+		Public: *public, Skip: skips, Env: env, Jobs: *jobs, Hunks: *hunks, IssueRepo: *issueRepo,
 		AllowHostExec: *allowHostExec, BaseImage: baseDigest.image(),
 	})
 }
@@ -229,12 +230,16 @@ func envFlags(envs kvList) map[string]string {
 	return env
 }
 
+// hunksHelp describes --hunks, which reverify and build take.
+const hunksHelp = "most hunks of each fix to put back one at a time, to see whether the graded tests notice (0 skips the check)"
+
 func cmdReverify(args []string) error {
 	fs := flag.NewFlagSet("reverify", flag.ExitOnError)
 	jobs := fs.Int("jobs", 2, "concurrent builds/trials")
+	hunks := fs.Int("hunks", 0, hunksHelp)
 	var publics kvList
 	fs.Var(&publics, "public", "root whose instances have public origin (repeatable)")
-	pos := parseHoisted(fs, args, map[string]bool{"jobs": true, "public": true})
+	pos := parseHoisted(fs, args, map[string]bool{"jobs": true, "hunks": true, "public": true})
 	if len(pos) < 1 {
 		fmt.Fprintln(os.Stderr, "error: at least one tasks root required")
 		os.Exit(2)
@@ -243,7 +248,7 @@ func cmdReverify(args []string) error {
 	for _, p := range publics {
 		pub[filepath.Clean(p)] = true
 	}
-	return runReverify(pos, *jobs, pub)
+	return runReverify(pos, *jobs, pub, *hunks)
 }
 
 func cmdDeleak(args []string) error {

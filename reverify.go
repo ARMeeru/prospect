@@ -50,6 +50,10 @@ import (
 //     without the support files + tests): the files ship only with the
 //     solution today, so a correct code fix can't pass a task whose graded
 //     tests need them; discard pending #29
+//   - with --hunks N, a container-verified task then gets the left-out-hunk
+//     check (hunks.go, #45): up to N hunks of the fix are put back one at a
+//     time and the graded tests run again. Hunks they don't notice are flagged
+//     in meta.json; nothing in the check changes the verdict
 //   - trial/solo/code-only errors and support-file staging errors ⇒ "infra-error":
 //     the host failed to run the task, not the task failed verification;
 //     meta.json stays untouched like build-failure
@@ -93,9 +97,17 @@ type rvResult struct {
 	// in the base run, so their absence can't pass for the bug.
 	SupportFiles []string `json:"support_files,omitempty"`
 	Note         string   `json:"note,omitempty"`
+	// The left-out-hunk check, when --hunks asked for it: the hunks the graded
+	// tests didn't notice, and the counts. A task that wasn't checked has no
+	// HunkCheck.
+	UntestedHunks []hunkPlace `json:"untested_hunks,omitempty"`
+	HunkCheck     *hunkCheck  `json:"hunk_check,omitempty"`
 }
 
-func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
+// runReverify re-verifies the tasks under roots. hunks is the most hunks of
+// each container-verified task's fix to check (--hunks); 0 skips the check and
+// keeps the results an earlier run recorded.
+func runReverify(roots []string, jobs int, publicRoots map[string]bool, hunks int) error {
 	// Docker volume mounts require absolute paths; resolve every root early
 	// so a relative CLI argument cannot poison trials or report filtering.
 	absRoots := make([]string, len(roots))
@@ -149,7 +161,7 @@ func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			r := reverifyOne(dir)
+			r := reverifyOne(dir, hunks)
 			mu.Lock()
 			results = append(results, r)
 			mu.Unlock()
@@ -160,7 +172,7 @@ func runReverify(roots []string, jobs int, publicRoots map[string]bool) error {
 	wg.Wait()
 
 	for _, root := range absRoots {
-		writeRVReport(root, results, absPublic[root])
+		writeRVReport(root, results, absPublic[root], hunks > 0)
 	}
 	counts := map[string]int{}
 	for _, r := range results {
@@ -192,7 +204,9 @@ func reverifyOutcome(results []rvResult) error {
 	return nil
 }
 
-func reverifyOne(dir string) rvResult {
+// reverifyOne re-verifies the task in dir, and with hunks > 0 runs the
+// left-out-hunk check on up to that many hunks.
+func reverifyOne(dir string, hunks int) rvResult {
 	name := filepath.Base(dir)
 	res := rvResult{Dir: dir}
 
@@ -330,6 +344,17 @@ func reverifyOne(dir string) rvResult {
 			res.Verdict = "discard"
 			res.Note += fmt.Sprintf("solution without the support files fails (%s): the task needs them shipped with the tests (#29)", strings.Join(support, ", "))
 			return res
+		}
+	}
+	if hunks > 0 {
+		check, untested, err := checkHunks(image, dir, hunks, trials)
+		if err != nil {
+			// The check only adds to the verdict, so an error leaves the task
+			// unchecked.
+			res.Note += "hunk check: " + err.Error() + "; "
+		} else {
+			res.UntestedHunks, res.HunkCheck = untested, &check
+			res.Note += hunkNote(check, untested)
 		}
 	}
 	if len(soloNames) > 0 {
@@ -747,7 +772,10 @@ func rvRunArgs(name, image, dir, supportDir, script string) []string {
 	return append(args, image, "bash", "-c", script)
 }
 
-func writeRVReport(root string, results []rvResult, public bool) {
+// writeRVReport writes the report and reverify.json for the results under
+// root, and records them in each task's meta.json. hunksChecked says whether
+// this run had --hunks: only then do its hunk results replace the recorded ones.
+func writeRVReport(root string, results []rvResult, public, hunksChecked bool) {
 	root = filepath.Clean(root)
 	var mine []rvResult
 	for _, r := range results {
@@ -768,10 +796,10 @@ func writeRVReport(root string, results []rvResult, public bool) {
 	fmt.Fprintf(&b, "# re-verification — %s\n\n", root)
 	fmt.Fprintf(&b, "Counts: %s\n\n", formatVerdictCounts(counts))
 	b.WriteString("Each verdict relies on the task's own test script, so only trust it for suites you built yourself.\n\n")
-	b.WriteString("| verdict | task | trials | witness | note |\n|---|---|---|---|---|\n")
+	b.WriteString("| verdict | task | trials | hunks not noticed | witness | note |\n|---|---|---|---|---|---|\n")
 	for _, r := range mine {
 		// The task name, the witness and the note come from the suite.
-		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s |\n", r.Verdict, printable(filepath.Base(r.Dir)), r.Trials, printable(oneLine(r.Witness)), printable(oneLine(r.Note)))
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s |\n", r.Verdict, printable(filepath.Base(r.Dir)), r.Trials, hunkCell(r), printable(oneLine(r.Witness)), printable(oneLine(r.Note)))
 	}
 	os.WriteFile(filepath.Join(root, "reverify-report.md"), []byte(b.String()), 0o644)
 
@@ -792,6 +820,11 @@ func writeRVReport(root string, results []rvResult, public bool) {
 			continue // no meta.json: nothing to backfill
 		}
 		m.ContainerVerified = r.Verdict == "container-verified"
+		if hunksChecked {
+			// A task that is no longer container-verified had no hunks put
+			// back, so it has no results now.
+			m.UntestedHunks, m.HunkCheck = r.UntestedHunks, r.HunkCheck
+		}
 		m.OriginVisibility = vis
 		if r.Witness != "" {
 			m.FailureWitness = r.Witness
@@ -800,6 +833,32 @@ func writeRVReport(root string, results []rvResult, public bool) {
 		saveMeta(r.Dir, m)
 	}
 	recordStage(root, "reverify", "ok", "", counts)
+}
+
+// hunkCell is the report's cell for the left-out-hunk check: how many of the
+// checked hunks the graded tests didn't notice, then the hunks that weren't
+// judged. It is empty for a task that wasn't checked.
+func hunkCell(r rvResult) string {
+	c := r.HunkCheck
+	if c == nil {
+		return ""
+	}
+	s := fmt.Sprintf("%d of %d checked", len(r.UntestedHunks), c.Checked)
+	for _, part := range []struct {
+		n    int
+		what string
+	}{{c.NotTestable, "not testable alone"}, {c.Skipped, "skipped"}, {c.NotChecked, "not checked"}} {
+		if part.n > 0 {
+			s += fmt.Sprintf(", %d %s", part.n, part.what)
+		}
+	}
+	if c.CapHit {
+		s += ", cap hit"
+	}
+	if c.BuildUnchecked {
+		s += ", build not checked"
+	}
+	return s
 }
 
 // formatVerdictCounts renders verdict counts in a stable order for reports.

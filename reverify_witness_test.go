@@ -26,7 +26,7 @@ func TestReverifyMissingWitnessForSecondFailToPassTestDiscards(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "discard" {
 		t.Fatalf("verdict = %q, want discard (note: %s)", r.Verdict, r.Note)
 	}
@@ -56,7 +56,7 @@ func TestReverifyBasePassingTestPassOnBaseStillVerified(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "container-verified" {
 		t.Fatalf("verdict = %q, want container-verified (note: %s)", r.Verdict, r.Note)
 	}
@@ -83,7 +83,7 @@ func TestReverifyBasePassingFailNeverCountsAsWitness(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "discard" {
 		t.Fatalf("verdict = %q, want discard (note: %s)", r.Verdict, r.Note)
 	}
@@ -128,7 +128,7 @@ func TestReverifyNoFailToPassTestsDiscards(t *testing.T) {
 				}, &calls),
 				codeOnly: unexpectedCodeOnly(t),
 			})
-			r := reverifyOne(dir)
+			r := reverifyOne(dir, 0)
 			if r.Verdict != "discard" {
 				t.Fatalf("verdict = %q, want discard (note: %s)", r.Verdict, r.Note)
 			}
@@ -158,7 +158,7 @@ func TestReverifyNoFailToPassConnectionErrorNeedsCompose(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "needs-compose" {
 		t.Fatalf("verdict = %q, want needs-compose (note: %s)", r.Verdict, r.Note)
 	}
@@ -189,7 +189,7 @@ func TestReverifyBaseConnectionErrorNeedsCompose(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "needs-compose" {
 		t.Fatalf("verdict = %q, want needs-compose (note: %s)", r.Verdict, r.Note)
 	}
@@ -222,7 +222,7 @@ func TestReverifyLateBaseConnectionErrorNeedsCompose(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "needs-compose" {
 		t.Fatalf("verdict = %q, want needs-compose (note: %s)", r.Verdict, r.Note)
 	}
@@ -251,7 +251,7 @@ func TestReverifyWitnessRequiredOnEveryTrial(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "discard" {
 		t.Fatalf("verdict = %q, want discard (note: %s)", r.Verdict, r.Note)
 	}
@@ -280,7 +280,7 @@ func TestReverifyWitnessForEveryFailToPassTest(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "container-verified" {
 		t.Fatalf("verdict = %q, want container-verified (note: %s)", r.Verdict, r.Note)
 	}
