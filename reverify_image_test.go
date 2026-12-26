@@ -11,8 +11,8 @@ import (
 // the image its own build returned.
 func TestReverifyRunsTheImageItBuilt(t *testing.T) {
 	dir := writeRVTask(t, t.TempDir(), "task-a", &Meta{Schema: metaSchema, TestNames: []string{"TestX"}})
-	writeTree(t, filepath.Join(dir, "environment", "repo"), map[string]string{"go.mod": "module x\n"})
-	writeTree(t, filepath.Join(dir, "solution", "overlay"), map[string]string{"assets/data.txt": "x\n"})
+	writeTree(t, filepath.Join(dir, "environment", "repo"), map[string]string{"go.mod": "module x\n", "x.go": "package x\n\nconst V = 1\n"})
+	writeTree(t, filepath.Join(dir, "solution", "overlay"), map[string]string{"assets/data.txt": "x\n", "x.go": "package x\n\nconst V = 2\n"})
 	var ran []string
 	installRVStub(t, rvStub{
 		build: func(tag, dir string) (string, error) { return "built:1", nil },
@@ -24,14 +24,18 @@ func TestReverifyRunsTheImageItBuilt(t *testing.T) {
 			ran = append(ran, image)
 			return "1", nil
 		},
+		hunk: func(image, dir string, h fixHunk, pkgs []string, first bool) (hunkRun, error) {
+			ran = append(ran, image)
+			return hunkRun{passed: false, compiles: true}, nil
+		},
 	})
 	var removed []string
 	rvRemoveImageFn = func(image string) { removed = append(removed, image) }
-	if r := reverifyOne(dir); r.Verdict != "container-verified" {
+	if r := reverifyOne(dir, 20); r.Verdict != "container-verified" {
 		t.Fatalf("verdict = %q (note: %s)", r.Verdict, r.Note)
 	}
-	if got := strings.Join(ran, " "); got != strings.TrimSpace(strings.Repeat("built:1 ", 4)) {
-		t.Errorf("containers ran %q, want the built image in 3 trials and the code-only run", got)
+	if got := strings.Join(ran, " "); got != strings.TrimSpace(strings.Repeat("built:1 ", 5)) {
+		t.Errorf("containers ran %q, want the built image in 3 trials, the code-only run and the hunk run", got)
 	}
 	if len(removed) != 1 || removed[0] != "built:1" {
 		t.Errorf("removed %q, want the built image once", removed)

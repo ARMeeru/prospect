@@ -40,6 +40,11 @@ type Meta struct {
 	ChangedSymbols    []string `json:"changed_symbols,omitempty"`
 	VerifierLint      []string `json:"verifier_lint,omitempty"`
 	StagesRun         []string `json:"stages_run,omitempty"`
+	// UntestedHunks and HunkCheck are reverify's left-out-hunk check (#45):
+	// the hunks of the fix that the graded tests didn't notice, and the counts.
+	// A task that was never checked has no HunkCheck.
+	UntestedHunks []hunkPlace `json:"untested_hunks,omitempty"`
+	HunkCheck     *hunkCheck  `json:"hunk_check,omitempty"`
 }
 
 // failToPass returns the graded tests that fail on base: TestNames minus

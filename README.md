@@ -114,7 +114,7 @@ The quickstart also passed on podman on an arm64 laptop, with `-e podman` added 
 ```bash
 prospect build /path/to/repo --out ./suite --allow-host-exec   # all stages; issues only with --issue-repo OWNER/REPO
 prospect mine /path/to/repo --out ./mined --allow-host-exec [--since 2025-12-01] [--limit 90] [--probe-only] [--env KEY=VALUE ...] [--base-image-digest sha256:...]
-prospect reverify ./mined --jobs 2          # re-verify emitted artifacts in their containers
+prospect reverify ./mined --jobs 2 [--hunks 20]  # re-verify emitted artifacts in their containers; --hunks also checks hunks of each fix
 prospect deleak ./mined --repo /path/to/repo --name repo  # strip test-authoring directives, flag leak suspects
 prospect issues ./mined --issue-repo OWNER/REPO  # rewrite instructions from linked GitHub issues
 prospect dedup ./mined                       # cluster instances sharing reference tests
@@ -142,6 +142,8 @@ The compile probe filters out changes whose new tests need an API the old code l
 An agent may have seen public fixes in training or may look them up. Use `--public` for public repositories. A private repository only gives you a closed-book evaluation if the agent cannot retrieve the fix. The visibility label records your choice. Nothing enforces it.
 
 Every test the fix adds is graded. Those that already pass on the old code can't show the fix happened; they stay as regression guards and are listed as `base_passing_tests` in `meta.json` and `results.json`. Graded tests run without `-race`. A race report depends on goroutine scheduling, so a task could pass one run and fail the next, and verification needs the same result on the host, in reverify and in every trial. Reverify runs three trials (five for concurrency-prone tasks) and marks a task `container-verified` only if the old code fails and the fix passes in every trial; mixed results are `flaky` and are not container-verified. Fixes that only a race-enabled run catches aren't measured.
+
+The graded tests come from the fix commit, and they can pass without part of the fix ([#45](https://github.com/ARMeeru/prospect/issues/45)). `reverify --hunks N` (and `build --hunks N`) checks for that. For each `container-verified` task, it puts back up to N hunks of the fix, one at a time, and runs the graded tests in a fresh container. A hunk is a block of lines the fix changes in a non-test `.go` file. It is listed under `untested_hunks` in `meta.json` and `reverify.json` when the tests pass without it as many times as the task has trials, and `go build ./...` still passes. If the whole solution already fails `go build ./...`, that step is skipped and `hunk_check` has `build_unchecked`. That only says the tests don't notice the hunk: a clean-up that changes no behaviour gives the same result, and the task stays in the suite either way. Hunks that only change comments or spacing are skipped, and a hunk without which the graded tests don't compile can't be tested alone. `hunk_check` counts these, and the hunks not checked because of a container error or a limit, so a task with nothing flagged looks different from one that was never checked. Each hunk costs at least one container run, so the check is off unless you pass `--hunks`, and a run without it keeps the recorded results.
 
 ## Caveats
 

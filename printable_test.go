@@ -91,7 +91,7 @@ func TestReverifyPrintsOneLinePerResult(t *testing.T) {
 				codeOnly: unexpectedCodeOnly(t),
 			})
 			// A suite of nothing but build failures is also an error.
-			printed := captureStdout(t, func() { runReverify([]string{root}, 1, nil) })
+			printed := captureStdout(t, func() { runReverify([]string{root}, 1, nil, 0) })
 			want := fmt.Sprintf("re-verifying 1 artifacts with 1 workers\n[%s] %s\n\nDone: map[%s:1]\n", tc.verdict, tc.line, tc.verdict)
 			if printed != want {
 				t.Errorf("printed %q\nwant    %q", printed, want)
@@ -218,12 +218,12 @@ func TestReverifyReportEscapesSuiteText(t *testing.T) {
 			Trials:  3,
 			Witness: "w\r\x1b[31m| a\nb",
 			Note:    "n\r| container-verified |\nx\x1b",
-		}}, false)
+		}}, false, false)
 	})
 	report := mustRead(t, filepath.Join(root, "reverify-report.md"))
-	_, rows, _ := strings.Cut(report, "|---|---|---|---|---|\n")
+	_, rows, _ := strings.Cut(report, "|---|---|---|---|---|---|\n")
 	// A newline in the witness or the note becomes a space, as before.
-	want := `| discard | task\r| container-verified |\nx | 3 | w\r\x1b[31m| a b | n\r| container-verified | x\x1b |` + "\n"
+	want := `| discard | task\r| container-verified |\nx | 3 |  | w\r\x1b[31m| a b | n\r| container-verified | x\x1b |` + "\n"
 	if rows != want {
 		t.Errorf("rows %q\nwant %q", rows, want)
 	}
