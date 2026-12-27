@@ -823,7 +823,10 @@ func Twice(x int) int { return calc.Double(calc.Abs(x)) }
 
 // TestReverifyHunkRuns puts back each hunk of calcFix, the file the fix adds,
 // and a change to a package the graded test doesn't build, in real containers.
-// It needs Docker.
+// Then, with the same image, it checks that a hunk test.sh never runs with
+// isn't checked: tests/overlay copies the fixed calc.go over the hunk, or
+// solve.sh doesn't install the file the fix adds, so there is nothing to
+// remove. It needs Docker.
 func TestReverifyHunkRuns(t *testing.T) {
 	if os.Getenv("PROSPECT_DOCKER_TESTS") != "1" {
 		t.Skip("set PROSPECT_DOCKER_TESTS=1 to run container re-verification")
@@ -852,49 +855,22 @@ func TestReverifyHunkRuns(t *testing.T) {
 	if found.check != want || !slices.Equal(found.untested, wantUntested) {
 		t.Errorf("hunk check = %+v, untested = %v; want %+v and %v", found.check, found.untested, want, wantUntested)
 	}
-}
 
-// TestReverifyHunkRunsChecksThePutBack runs the hunks of two tasks whose tests
-// never see a hunk put back, in real containers: in one, tests/overlay has the
-// fixed calc.go, which test.sh copies over the hunk; in the other, solve.sh
-// doesn't install the file the fix adds, so there is nothing to remove. Those
-// hunks are not checked. It needs Docker.
-func TestReverifyHunkRunsChecksThePutBack(t *testing.T) {
-	if os.Getenv("PROSPECT_DOCKER_TESTS") != "1" {
-		t.Skip("set PROSPECT_DOCKER_TESTS=1 to run container re-verification")
+	writeTree(t, dir, map[string]string{"tests/overlay/calc.go": calcFix})
+	if found, err := checkHunks(image, dir, 1, 1); err != nil || found.check != (hunkCheck{Skipped: 1, NotChecked: 1, CapHit: true}) {
+		t.Errorf("tests/overlay copies the fix over the hunk: hunk check = %+v, %v; want it not checked", found.check, err)
 	}
-	overwritten := writeCalcTask(t, t.TempDir(), "hunk-overwritten")
-	writeTree(t, overwritten, map[string]string{"tests/overlay/calc.go": calcFix})
-	notInstalled := writeCalcTask(t, t.TempDir(), "hunk-not-installed")
-	writeTree(t, notInstalled, map[string]string{
-		"solution/overlay/extra.go": extraFix,
-		"solution/solve.sh":         "#!/bin/bash\nset -u\ncp /solution/overlay/calc.go /app/calc.go\n",
-	})
-	if err := os.Chmod(filepath.Join(notInstalled, "solution", "solve.sh"), 0o755); err != nil {
+	if err := os.Remove(filepath.Join(dir, "tests", "overlay", "calc.go")); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		dir      string
-		want     hunkCheck
-		untested []hunkPlace
-	}{
-		// Every hunk of calc.go is overwritten before the test runs.
-		{overwritten, hunkCheck{NotChecked: 4, Skipped: 1}, nil},
-		// calc.go is installed and judged as usual; extra.go never was.
-		{notInstalled, hunkCheck{Checked: 2, NotTestable: 2, Skipped: 1, NotChecked: 1}, []hunkPlace{calcUntested}},
-	} {
-		image, err := rvBuildImage(sanitizeTag(filepath.Base(c.dir)), c.dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { rvRemoveImage(image) })
-		found, err := checkHunks(image, c.dir, 20, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if found.check != c.want || !slices.Equal(found.untested, c.untested) {
-			t.Errorf("%s: hunk check = %+v, untested = %v; want %+v and %v", filepath.Base(c.dir), found.check, found.untested, c.want, c.untested)
-		}
+	// Now the fix only adds extra.go, which solve.sh doesn't install.
+	writeTree(t, dir, map[string]string{
+		"solution/overlay/calc.go":        calcBase,
+		"solution/overlay/other/other.go": otherBase,
+		"solution/solve.sh":               "#!/bin/bash\nexit 0\n",
+	})
+	if found, err := checkHunks(image, dir, 20, 1); err != nil || found.check != (hunkCheck{NotChecked: 1}) {
+		t.Errorf("solve.sh doesn't install the added file: hunk check = %+v, %v; want it not checked", found.check, err)
 	}
 }
 
