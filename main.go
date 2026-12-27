@@ -148,7 +148,7 @@ func cmdBuild(args []string) error {
 	fs.Var(&envs, "env", envHelp)
 	var baseDigest digestFlag
 	fs.Var(&baseDigest, "base-image-digest", baseImageDigestHelp)
-	pos := parseHoisted(fs, args, map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "hunks": true, "env": true, "issue-repo": true, "base-image-digest": true})
+	pos := parseHoisted(fs, args, buildValueFlags)
 	if len(pos) < 1 || *out == "" {
 		fmt.Fprintln(os.Stderr, "usage: prospect build <repo> --out <dir> --allow-host-exec [--since DATE] [--limit N] [--public] [--issue-repo OWNER/REPO] [--skip stage,...] [--hunks N] [--env KEY=VALUE]... [--base-image-digest sha256:...]")
 		os.Exit(2)
@@ -230,6 +230,13 @@ func envFlags(envs kvList) map[string]string {
 	return env
 }
 
+// buildValueFlags and reverifyValueFlags are the flags of build and reverify
+// that take a value, for parseHoisted.
+var (
+	buildValueFlags    = map[string]bool{"out": true, "since": true, "limit": true, "skip": true, "jobs": true, "hunks": true, "env": true, "issue-repo": true, "base-image-digest": true}
+	reverifyValueFlags = map[string]bool{"jobs": true, "hunks": true, "public": true}
+)
+
 // hunksHelp describes --hunks, which reverify and build take.
 const hunksHelp = "most hunks of each fix to put back one at a time, to see whether the graded tests notice (0 skips the check)"
 
@@ -239,7 +246,7 @@ func cmdReverify(args []string) error {
 	hunks := fs.Int("hunks", 0, hunksHelp)
 	var publics kvList
 	fs.Var(&publics, "public", "root whose instances have public origin (repeatable)")
-	pos := parseHoisted(fs, args, map[string]bool{"jobs": true, "hunks": true, "public": true})
+	pos := parseHoisted(fs, args, reverifyValueFlags)
 	if len(pos) < 1 {
 		fmt.Fprintln(os.Stderr, "error: at least one tasks root required")
 		os.Exit(2)

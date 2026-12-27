@@ -26,7 +26,7 @@ func TestReverifyRunsTheImageItBuilt(t *testing.T) {
 		},
 		hunk: func(image, dir string, h fixHunk, pkgs []string, first bool) (hunkRun, error) {
 			ran = append(ran, image)
-			return hunkRun{passed: false, compiles: true}, nil
+			return hunkRun{placed: true, passed: false, fullBuild: true, compiles: true}, nil
 		},
 	})
 	var removed []string

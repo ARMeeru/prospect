@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"io"
 	"reflect"
 	"testing"
 )
@@ -115,5 +116,28 @@ func TestParseHoistedAuditOrders(t *testing.T) {
 	pos := parseHoisted(fs, []string{"/jobs/dir", "--origin", "example/slug"}, map[string]bool{"origin": true})
 	if !reflect.DeepEqual(pos, []string{"/jobs/dir"}) || *origin != "example/slug" {
 		t.Errorf("pos = %v, origin = %q", pos, *origin)
+	}
+}
+
+// TestParseHoistedHunks checks that --hunks takes the value after it when it
+// follows the positional argument of reverify and build, with the value flags
+// those commands pass to parseHoisted.
+func TestParseHoistedHunks(t *testing.T) {
+	for _, c := range []struct {
+		cmd        string
+		valueFlags map[string]bool
+		args, pos  []string
+	}{
+		{"reverify", reverifyValueFlags, []string{"./mined", "--jobs", "2", "--hunks", "20"}, []string{"./mined"}},
+		{"build", buildValueFlags, []string{"/path/to/repo", "--out", "./suite", "--hunks", "20"}, []string{"/path/to/repo"}},
+	} {
+		fs := flag.NewFlagSet(c.cmd, flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		fs.Int("jobs", 2, "")
+		fs.String("out", "", "")
+		hunks := fs.Int("hunks", 0, "")
+		if pos := parseHoisted(fs, c.args, c.valueFlags); !reflect.DeepEqual(pos, c.pos) || *hunks != 20 {
+			t.Errorf("%s: positionals = %v, --hunks = %d; want %v and 20", c.cmd, pos, *hunks, c.pos)
+		}
 	}
 }

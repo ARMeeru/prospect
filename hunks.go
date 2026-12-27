@@ -34,8 +34,11 @@ import (
 //     means the tests didn't notice it, which a clean-up that changes no
 //     behaviour can explain too. When the whole solution fails go build ./...,
 //     that step is skipped and the task's results say so
-//   - a container error or a hit limit leaves the hunk not checked. Nothing in
-//     the check changes the task's verdict
+//   - a hunk is not checked when a container errors or hits a limit, when the
+//     file isn't the solution's before the hunk goes back or isn't the
+//     put-back one after test.sh, or when test.sh fails and its graded
+//     packages can't be read from it. Nothing in the check changes the task's
+//     verdict
 //   - at most N hunks of a fix run, spread from the first to the last
 
 // hunkPlace is where a hunk is: lines Start to End of File in the solution. A
@@ -67,7 +70,8 @@ type hunkCheck struct {
 	NotTestable int `json:"not_testable_alone"`
 	// Skipped hunks only change comments or spacing.
 	Skipped int `json:"skipped"`
-	// NotChecked hunks met a container error or a limit.
+	// NotChecked hunks met a container error or a limit, weren't in place
+	// while test.sh ran, or failed a test.sh whose graded packages are unknown.
 	NotChecked int `json:"not_checked"`
 	// CapHit is true when the fix has more hunks than --hunks allows.
 	CapHit bool `json:"hunk_cap_hit"`
@@ -76,16 +80,38 @@ type hunkCheck struct {
 	BuildUnchecked bool `json:"build_unchecked,omitempty"`
 }
 
-// fixHunk is one hunk of the fix and the solution's file with the hunk put back.
+// hunkResult is what checkHunks found for a task.
+type hunkResult struct {
+	check    hunkCheck
+	untested []hunkPlace // the flagged hunks
+	// notRegular are files of the fix whose path in environment/repo is a link
+	// or not a regular file, so their hunks weren't looked for.
+	notRegular []string
+}
+
+// fixHunk is one hunk of the fix. The solution's file with the hunk put back is
+// built only when the hunk runs, so a fix with many hunks keeps one copy of
+// each file, not one for every hunk.
 type fixHunk struct {
 	hunkPlace
-	putBack []byte // the solution's file with the hunk's old lines
-	added   bool   // the fix adds the file, so putting the hunk back removes it
+	added bool       // the fix adds the file, so putting the hunk back removes it
+	file  *fileLines // the lines of the file before and after the fix; nil when added
+	r     diffRange
+}
+
+// fileLines are the lines of one file before and after the fix, shared by the
+// file's hunks.
+type fileLines struct{ before, after []string }
+
+// putBack returns the solution's file with the hunk's old lines.
+func (h fixHunk) putBack() ([]byte, error) {
+	return h.r.putBack(h.file.before, h.file.after)
 }
 
 // hunkRun is what one run with a hunk put back saw. Only the first run of a
 // hunk builds and compiles; later runs repeat test.sh.
 type hunkRun struct {
+	placed    bool // the file was the solution's before the hunk went back, and still the put-back one after test.sh
 	passed    bool // test.sh passed
 	fullBuild bool // the whole solution passes go build ./...
 	builds    bool // go build ./... passes with the hunk put back; checked when test.sh passed
@@ -97,31 +123,47 @@ type hunkRun struct {
 var rvHunkFn = rvHunkRun
 
 // checkHunks puts back up to limit hunks of the fix in dir, one at a time, and
-// returns the counts and the hunks the graded tests didn't notice. trials is
-// the task's trial count. An error means the hunks couldn't be read.
-func checkHunks(image, dir string, limit, trials int) (hunkCheck, []hunkPlace, error) {
-	hunks, skipped, err := fixHunks(dir)
+// returns the counts, the hunks the graded tests didn't notice, and the files
+// it couldn't look in. trials is the task's trial count. An error means the
+// hunks couldn't be read.
+func checkHunks(image, dir string, limit, trials int) (hunkResult, error) {
+	scan, err := fixHunks(dir)
 	if err != nil {
-		return hunkCheck{}, nil, err
+		return hunkResult{}, err
 	}
 	pkgs := gradedPackages(dir)
-	tried := spreadHunks(hunks, limit)
-	check := hunkCheck{Skipped: skipped, CapHit: len(tried) < len(hunks)}
-	var untested []hunkPlace
+	tried := spreadHunks(scan.hunks, limit)
+	res := hunkResult{
+		check:      hunkCheck{Skipped: scan.skipped, CapHit: len(tried) < len(scan.hunks)},
+		notRegular: scan.notRegular,
+	}
 	for _, h := range tried {
-		if judgeHunk(image, dir, h, pkgs, trials, &check) {
-			untested = append(untested, h.hunkPlace)
+		if judgeHunk(image, dir, h, pkgs, trials, &res.check) {
+			res.untested = append(res.untested, h.hunkPlace)
 		}
 	}
-	return check, untested, nil
+	return res, nil
 }
 
 // judgeHunk runs the graded tests with h put back, counts the hunk in check,
 // and reports whether it is flagged.
 func judgeHunk(image, dir string, h fixHunk, pkgs []string, trials int, check *hunkCheck) bool {
 	run, err := rvHunkFn(image, dir, h, pkgs, true)
+	if err != nil {
+		check.NotChecked++
+		return false
+	}
+	if !run.fullBuild {
+		check.BuildUnchecked = true
+	}
 	switch {
-	case err != nil:
+	case !run.placed:
+		// test.sh didn't run with the hunk put back.
+		check.NotChecked++
+		return false
+	case !run.passed && len(pkgs) == 0:
+		// Nothing to compile, so a hunk that breaks the build can't be told
+		// from one the tests notice.
 		check.NotChecked++
 		return false
 	case !run.passed && !run.compiles:
@@ -130,15 +172,13 @@ func judgeHunk(image, dir string, h fixHunk, pkgs []string, trials int, check *h
 	case !run.passed:
 		check.Checked++
 		return false
-	case !run.fullBuild:
-		check.BuildUnchecked = true
-	case !run.builds:
+	case run.fullBuild && !run.builds:
 		check.NotTestable++
 		return false
 	}
 	for range trials - 1 {
 		again, err := rvHunkFn(image, dir, h, pkgs, false)
-		if err != nil {
+		if err != nil || !again.placed {
 			check.NotChecked++
 			return false
 		}
@@ -151,18 +191,22 @@ func judgeHunk(image, dir string, h fixHunk, pkgs []string, trials int, check *h
 	return true
 }
 
-// hunkNote is what a task's note says about the check.
-func hunkNote(check hunkCheck, untested []hunkPlace) string {
+// hunkNote is what a task's note says about the check. The report cuts notes
+// short, so the list of flagged hunks first says where all of it is.
+func hunkNote(res hunkResult) string {
 	var b strings.Builder
-	if len(untested) > 0 {
-		places := make([]string, len(untested))
-		for i, p := range untested {
+	if len(res.untested) > 0 {
+		places := make([]string, len(res.untested))
+		for i, p := range res.untested {
 			places[i] = p.String()
 		}
-		fmt.Fprintf(&b, "hunks the tests didn't notice: %s; ", strings.Join(places, ", "))
+		fmt.Fprintf(&b, "hunks the tests didn't notice (full list in reverify.json): %s; ", strings.Join(places, ", "))
 	}
-	if check.BuildUnchecked {
+	if res.check.BuildUnchecked {
 		b.WriteString("go build ./... wasn't checked for the hunks, as the whole solution fails it; ")
+	}
+	if len(res.notRegular) > 0 {
+		fmt.Fprintf(&b, "hunks not looked for, as environment/repo has a link or no regular file there: %s; ", strings.Join(res.notRegular, ", "))
 	}
 	return b.String()
 }
@@ -189,9 +233,9 @@ var testPkgsRe = regexp.MustCompile(`(?m)^if go test ((?:\./\S+/ )+) -run '\^\(`
 
 // gradedPackages returns the packages that dir's test.sh tests, as go test
 // arguments, or nil when test.sh isn't one that mine writes. Then a failing run
-// counts as noticed, since the compile step has nothing to compile. The
-// packages end up in a shell script, so one that go test wouldn't accept is
-// never returned.
+// isn't checked, since the compile step has nothing to compile. The packages
+// end up in a shell script, so one that go test wouldn't accept is never
+// returned.
 func gradedPackages(dir string) []string {
 	raw, err := os.ReadFile(filepath.Join(dir, "tests", "test.sh"))
 	if err != nil {
@@ -219,14 +263,21 @@ func gradedPackages(dir string) []string {
 // and no stage follows them, so the fix's hunks in that file can't be found.
 var errNotRegular = errors.New("not a regular file")
 
+// fixScan is what fixHunks found in a task's fix.
+type fixScan struct {
+	hunks      []fixHunk
+	skipped    int      // hunks that only change comments or spacing
+	notRegular []string // files whose path in environment/repo is a link or not a regular file
+}
+
 // fixHunks returns the hunks of the fix in the non-test .go files of dir's
-// solution overlay, in path and line order, and how many hunks were skipped
-// because they only change comments or spacing.
-func fixHunks(dir string) ([]fixHunk, int, error) {
+// solution overlay, in path and line order, how many hunks were skipped
+// because they only change comments or spacing, and the files whose hunks
+// couldn't be looked for.
+func fixHunks(dir string) (fixScan, error) {
 	overlay := filepath.Join(dir, "solution", "overlay")
 	baseRepo := filepath.Join(dir, "environment", "repo")
-	var hunks []fixHunk
-	skipped := 0
+	var scan fixScan
 	err := filepath.WalkDir(overlay, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if path == overlay && errors.Is(err, fs.ErrNotExist) {
@@ -249,24 +300,24 @@ func fixHunks(dir string) ([]fixHunk, int, error) {
 		base, found, err := repoFile(baseRepo, rel)
 		switch {
 		case errors.Is(err, errNotRegular):
-			return nil
+			scan.notRegular = append(scan.notRegular, rel)
 		case err != nil:
 			return err
 		case !found && sameTokens(nil, fix):
-			skipped++
+			scan.skipped++
 		case !found:
-			hunks = append(hunks, fixHunk{hunkPlace: hunkPlace{File: rel, Start: 1, End: max(len(splitLines(fix)), 1)}, added: true})
+			scan.hunks = append(scan.hunks, fixHunk{hunkPlace: hunkPlace{File: rel, Start: 1, End: max(len(splitLines(fix)), 1)}, added: true})
 		default:
 			fh, n, err := fileHunks(rel, base, fix)
 			if err != nil {
 				return err
 			}
-			hunks = append(hunks, fh...)
-			skipped += n
+			scan.hunks = append(scan.hunks, fh...)
+			scan.skipped += n
 		}
 		return nil
 	})
-	return hunks, skipped, err
+	return scan, err
 }
 
 // repoFile reads rel from the snapshot at repo without following a link. found
@@ -303,19 +354,22 @@ func fileHunks(rel string, base, fix []byte) ([]fixHunk, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s: %w", rel, err)
 	}
-	before, after := splitLines(base), splitLines(fix)
+	lines := &fileLines{before: splitLines(base), after: splitLines(fix)}
+	fixTokens := goTokens(fix)
 	var hunks []fixHunk
 	skipped := 0
 	for _, r := range ranges {
-		putBack, err := r.putBack(before, after)
+		// The put-back file is only kept long enough to compare its tokens;
+		// the hunk builds it again when it runs.
+		putBack, err := r.putBack(lines.before, lines.after)
 		if err != nil {
 			return nil, 0, fmt.Errorf("%s: %w", rel, err)
 		}
-		if sameTokens(putBack, fix) {
+		if slices.Equal(goTokens(putBack), fixTokens) {
 			skipped++
 			continue
 		}
-		hunks = append(hunks, fixHunk{hunkPlace: r.place(rel), putBack: putBack})
+		hunks = append(hunks, fixHunk{hunkPlace: r.place(rel), file: lines, r: r})
 	}
 	return hunks, skipped, nil
 }
@@ -372,9 +426,8 @@ func splitLines(data []byte) []string {
 var hunkHeaderRe = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 // diffRanges runs git diff --no-index -U0 on copies of base and fix, so that
-// git never reads a file of the suite itself. The diff ignores the user's git
-// config, since settings such as diff.algorithm and diff.interHunkContext would
-// move the hunks.
+// git never reads a file of the suite itself, in the environment gitEnv
+// gives it.
 func diffRanges(base, fix []byte) ([]diffRange, error) {
 	tmp, err := os.MkdirTemp("", "prospect-hunks-")
 	if err != nil {
@@ -389,7 +442,7 @@ func diffRanges(base, fix []byte) ([]diffRange, error) {
 	}
 	cmd := exec.Command("git", "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", "--", "old", "new")
 	cmd.Dir = tmp
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "HOME="+tmp, "XDG_CONFIG_HOME="+tmp)
+	cmd.Env = gitEnv(tmp)
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	switch {
@@ -405,6 +458,20 @@ func diffRanges(base, fix []byte) ([]diffRange, error) {
 		ranges = append(ranges, diffRange{lineNumber(m[1]), hunkCount(m[2]), lineNumber(m[3]), hunkCount(m[4])})
 	}
 	return ranges, nil
+}
+
+// gitEnv is the environment for git diff in the directory home. Settings such
+// as diff.algorithm, diff.interHunkContext or GIT_DIFF_OPTS would move the
+// hunks, so none of the user's GIT_* variables or config files reach git, and
+// GIT_DIR keeps it from reading the config of a repository that holds home.
+func gitEnv(home string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_DIR=.", "HOME="+home, "XDG_CONFIG_HOME="+home)
 }
 
 func lineNumber(s string) int {
@@ -465,12 +532,19 @@ func goTokens(src []byte) []goToken {
 // rvHunkRun runs the solution with one hunk put back, in a fresh container. A
 // first run builds the whole solution, puts the hunk back, runs test.sh, and
 // then runs go build ./... if test.sh passed, or go test -c on pkgs if it
-// failed. A later run only repeats test.sh with the hunk put back.
+// failed. A later run only repeats test.sh with the hunk put back. Every run
+// checks that the file was the solution's before the hunk went back, and was
+// still the put-back one, or still gone, after test.sh.
 func rvHunkRun(image, dir string, h fixHunk, pkgs []string, first bool) (hunkRun, error) {
-	putBack := "rm -f -- " + shellQuote("/app/"+h.File)
+	app := shellQuote("/app/" + h.File)
+	putBack := "rm -f -- " + app
+	after := fmt.Sprintf("if [ -e %s ] || [ -L %s ]; then POST=1; else POST=0; fi", app, app)
 	stage := ""
 	if !h.added {
-		var err error
+		data, err := h.putBack()
+		if err != nil {
+			return hunkRun{}, err
+		}
 		stage, err = os.MkdirTemp("", "prospect-rv-hunk-")
 		if err != nil {
 			return hunkRun{}, err
@@ -480,17 +554,20 @@ func rvHunkRun(image, dir string, h fixHunk, pkgs []string, first bool) (hunkRun
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 			return hunkRun{}, err
 		}
-		if err := os.WriteFile(dest, h.putBack, 0o644); err != nil {
+		if err := os.WriteFile(dest, data, 0o644); err != nil {
 			return hunkRun{}, err
 		}
 		putBack = "cp -r /support/. /app/"
+		after = fmt.Sprintf("cmp -s %s %s; POST=$?", shellQuote("/support/"+h.File), app)
 	}
 	var script strings.Builder
 	script.WriteString("/solution/solve.sh >/dev/null 2>&1\ncd /app\n")
 	if first {
 		script.WriteString("go build ./... >/dev/null 2>&1; FB=$?\n")
 	}
+	fmt.Fprintf(&script, "cmp -s %s %s; PRE=$?\n", shellQuote("/solution/overlay/"+h.File), app)
 	script.WriteString(putBack + "\n/tests/test.sh >/dev/null 2>&1\nHR=$(cat /logs/verifier/reward.txt 2>/dev/null)\n")
+	script.WriteString(after + "\n")
 	if first {
 		quoted := make([]string, len(pkgs))
 		for i, p := range pkgs {
@@ -504,7 +581,7 @@ else
 fi
 `, strings.Join(quoted, " "))
 	}
-	script.WriteString(`echo "RVHUNK fullbuild=$FB reward=$HR build=$HB compile=$HC"` + "\n")
+	script.WriteString(`echo "RVHUNK fullbuild=$FB reward=$HR build=$HB compile=$HC pre=$PRE post=$POST"` + "\n")
 	text, err := rvContainer(image, dir, stage, script.String())
 	if err != nil {
 		return hunkRun{}, err
@@ -523,6 +600,7 @@ fi
 		return hunkRun{}, fmt.Errorf("reward file missing")
 	}
 	return hunkRun{
+		placed:    got["pre"] == "0" && got["post"] == "0",
 		passed:    got["reward"] == "1",
 		fullBuild: got["fullbuild"] == "0",
 		builds:    got["build"] == "0",

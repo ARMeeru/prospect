@@ -347,14 +347,14 @@ func reverifyOne(dir string, hunks int) rvResult {
 		}
 	}
 	if hunks > 0 {
-		check, untested, err := checkHunks(image, dir, hunks, trials)
+		found, err := checkHunks(image, dir, hunks, trials)
 		if err != nil {
 			// The check only adds to the verdict, so an error leaves the task
-			// unchecked.
+			// unchecked, and meta.json keeps what an earlier check found.
 			res.Note += "hunk check: " + err.Error() + "; "
 		} else {
-			res.UntestedHunks, res.HunkCheck = untested, &check
-			res.Note += hunkNote(check, untested)
+			res.UntestedHunks, res.HunkCheck = found.untested, &found.check
+			res.Note += hunkNote(found)
 		}
 	}
 	if len(soloNames) > 0 {
@@ -820,9 +820,10 @@ func writeRVReport(root string, results []rvResult, public, hunksChecked bool) {
 			continue // no meta.json: nothing to backfill
 		}
 		m.ContainerVerified = r.Verdict == "container-verified"
-		if hunksChecked {
+		if hunksChecked && (r.HunkCheck != nil || r.Verdict != "container-verified") {
 			// A task that is no longer container-verified had no hunks put
-			// back, so it has no results now.
+			// back, so it has no results now. One whose check failed keeps
+			// the earlier results.
 			m.UntestedHunks, m.HunkCheck = r.UntestedHunks, r.HunkCheck
 		}
 		m.OriginVisibility = vis
