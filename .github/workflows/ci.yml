@@ -68,8 +68,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Below the job's timeout-minutes, so that a test that hangs is still
+      # stopped by go test, which names it.
       - name: Container re-verification tests
-        run: PROSPECT_DOCKER_TESTS=1 go test -run TestReverify ./...
+        run: PROSPECT_DOCKER_TESTS=1 go test -timeout 15m -run TestReverify ./...
 
   govulncheck:
     runs-on: ubuntu-latest
