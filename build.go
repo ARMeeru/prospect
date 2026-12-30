@@ -19,6 +19,7 @@ type buildConfig struct {
 	Skip      map[string]bool
 	Env       map[string]string
 	Jobs      int
+	Hunks     int
 	IssueRepo string
 	// AllowHostExec is passed to mine; see mineConfig.
 	AllowHostExec bool
@@ -108,7 +109,7 @@ func runBuild(cfg buildConfig) error {
 			if cfg.Public {
 				pub[filepath.Clean(out)] = true
 			}
-			err = runReverify([]string{out}, cfg.Jobs, pub)
+			err = runReverify([]string{out}, cfg.Jobs, pub, cfg.Hunks)
 		case "deleak":
 			err = runDeleak(out, repo, repoDisplayName(out))
 		case "issues":

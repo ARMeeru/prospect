@@ -211,7 +211,7 @@ func TestReverifyRejectsMissingSupportFileWitness(t *testing.T) {
 					t.Fatalf("precondition: %s should be absent from the base repo: %v", f, err)
 				}
 			}
-			r := reverifyOne(task)
+			r := reverifyOne(task, 0)
 			if r.Verdict != tc.verdict {
 				t.Fatalf("verdict = %q, want %q (note: %s)", r.Verdict, tc.verdict, r.Note)
 			}
@@ -251,7 +251,7 @@ func TestReverifyStagingErrorInfraError(t *testing.T) {
 		trial:    unexpectedTrial(t),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(task)
+	r := reverifyOne(task, 0)
 	if r.Verdict != "infra-error" {
 		t.Fatalf("verdict = %q, want infra-error (note: %s)", r.Verdict, r.Note)
 	}

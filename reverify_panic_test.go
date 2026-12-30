@@ -359,7 +359,7 @@ func TestReverifyPanicWitness(t *testing.T) {
 				codeOnly: unexpectedCodeOnly(t),
 				solo:     scriptedSolo(t, tc.solo, &ran),
 			})
-			r := reverifyOne(dir)
+			r := reverifyOne(dir, 0)
 			if r.Verdict != tc.verdict {
 				t.Fatalf("verdict = %q, want %q (note: %s)", r.Verdict, tc.verdict, r.Note)
 			}
@@ -423,7 +423,7 @@ func TestReverifySoloRunInputs(t *testing.T) {
 			return "0", "1", "--- FAIL: TestB (0.00s)\n", "", nil
 		},
 	})
-	if r := reverifyOne(dir); r.Verdict != "container-verified" || solos != 3 {
+	if r := reverifyOne(dir, 0); r.Verdict != "container-verified" || solos != 3 {
 		t.Fatalf("verdict = %q, solo runs = %d, want container-verified and 3 (note: %s)", r.Verdict, solos, r.Note)
 	}
 	assertFileUnchanged(t, filepath.Join(dir, "tests", "test.sh"), []byte(testSh))
@@ -600,7 +600,7 @@ func TestReverifyWitnessAfterPanic(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := reverifyOne(task)
+			r := reverifyOne(task, 0)
 			if r.Verdict != tc.verdict {
 				t.Fatalf("verdict = %q, want %s (note: %s)", r.Verdict, tc.verdict, r.Note)
 			}

@@ -60,7 +60,7 @@ func TestReverifyFullBaseWitnessLog(t *testing.T) {
 	if len(m.TestNames) != 2 {
 		t.Fatalf("test_names = %v, want two tests", m.TestNames)
 	}
-	r := reverifyOne(task)
+	r := reverifyOne(task, 0)
 	if r.Verdict != "container-verified" {
 		t.Fatalf("verdict = %q, want container-verified (note: %s)", r.Verdict, r.Note)
 	}

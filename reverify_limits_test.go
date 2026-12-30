@@ -50,7 +50,7 @@ func TestReverifyRefusesOtherDockerfiles(t *testing.T) {
 				built = true
 				return "", os.ErrInvalid
 			}})
-			err := runReverify([]string{root}, 1, nil)
+			err := runReverify([]string{root}, 1, nil, 0)
 			if err == nil || !strings.Contains(err.Error(), filepath.Join(task, "environment", "Dockerfile")) {
 				t.Errorf("err = %v, want a refusal that names the Dockerfile", err)
 			}
@@ -99,7 +99,7 @@ func TestReverifyRefusesUnreadableDockerfile(t *testing.T) {
 		t.Error("the image was built")
 		return "", os.ErrInvalid
 	}})
-	if err := runReverify([]string{root}, 1, nil); err == nil || !strings.Contains(err.Error(), "is a directory") {
+	if err := runReverify([]string{root}, 1, nil, 0); err == nil || !strings.Contains(err.Error(), "is a directory") {
 		t.Errorf("err = %v, want the read error", err)
 	}
 }

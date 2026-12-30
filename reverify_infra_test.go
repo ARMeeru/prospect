@@ -16,12 +16,13 @@ type rvStub struct {
 	trial    func(tag, dir, supportDir string) (string, string, string, string, error)
 	codeOnly func(tag, dir string, support []string) (string, error)
 	solo     func(tag, dir, supportDir, testSh string) (string, string, string, string, error)
+	hunk     func(tag, dir string, h fixHunk, pkgs []string, first bool) (hunkRun, error)
 }
 
 // installRVStub swaps the Docker-backed reverify steps for scripted ones.
 func installRVStub(t *testing.T, stub rvStub) {
 	t.Helper()
-	oldBuild, oldRemove, oldTrial, oldCodeOnly, oldSolo := rvBuildImageFn, rvRemoveImageFn, rvTrialFn, rvCodeOnlyFn, rvSoloFn
+	oldBuild, oldRemove, oldTrial, oldCodeOnly, oldSolo, oldHunk := rvBuildImageFn, rvRemoveImageFn, rvTrialFn, rvCodeOnlyFn, rvSoloFn, rvHunkFn
 	if stub.build != nil {
 		rvBuildImageFn = stub.build
 		rvRemoveImageFn = func(string) {}
@@ -35,12 +36,16 @@ func installRVStub(t *testing.T, stub rvStub) {
 	if stub.solo != nil {
 		rvSoloFn = stub.solo
 	}
+	if stub.hunk != nil {
+		rvHunkFn = stub.hunk
+	}
 	t.Cleanup(func() {
 		rvBuildImageFn = oldBuild
 		rvRemoveImageFn = oldRemove
 		rvTrialFn = oldTrial
 		rvCodeOnlyFn = oldCodeOnly
 		rvSoloFn = oldSolo
+		rvHunkFn = oldHunk
 	})
 }
 
@@ -104,7 +109,7 @@ func TestReverifyInfraErrorOnTrialError(t *testing.T) {
 		codeOnly: unexpectedCodeOnly(t),
 	})
 
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "infra-error" {
 		t.Fatalf("verdict = %q, want infra-error (note: %s)", r.Verdict, r.Note)
 	}
@@ -134,7 +139,7 @@ func TestReverifyInfraErrorOnCodeOnlyError(t *testing.T) {
 		},
 	})
 
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "infra-error" {
 		t.Fatalf("verdict = %q, want infra-error (note: %s)", r.Verdict, r.Note)
 	}
@@ -164,7 +169,7 @@ func TestReverifyAllInfraErrorReturnsError(t *testing.T) {
 		codeOnly: unexpectedCodeOnly(t),
 	})
 
-	if err := runReverify([]string{root}, 1, nil); err == nil {
+	if err := runReverify([]string{root}, 1, nil, 0); err == nil {
 		t.Fatal("runReverify returned nil when every task was infra-error")
 	}
 
@@ -196,7 +201,7 @@ func TestReverifyAllBuildFailureReturnsError(t *testing.T) {
 		codeOnly: unexpectedCodeOnly(t),
 	})
 
-	if err := runReverify([]string{root}, 1, nil); err == nil {
+	if err := runReverify([]string{root}, 1, nil, 0); err == nil {
 		t.Fatal("runReverify returned nil when every task was build-failure")
 	}
 	report, err := os.ReadFile(filepath.Join(root, "reverify-report.md"))
@@ -227,7 +232,7 @@ func TestReverifyOneVerifiedAmongInfraNoError(t *testing.T) {
 		codeOnly: unexpectedCodeOnly(t),
 	})
 
-	if err := runReverify([]string{root}, 1, nil); err != nil {
+	if err := runReverify([]string{root}, 1, nil, 0); err != nil {
 		t.Fatalf("runReverify returned error with one verified task: %v", err)
 	}
 	mf, err := loadManifest(root)

@@ -55,7 +55,7 @@ func TestReverifyFullTrialBudget(t *testing.T) {
 				trial:    scriptedTrials(results, &calls),
 				codeOnly: unexpectedCodeOnly(t),
 			})
-			r := reverifyOne(dir)
+			r := reverifyOne(dir, 0)
 			if r.Verdict != "container-verified" {
 				t.Fatalf("verdict = %q, want container-verified (note: %s)", r.Verdict, r.Note)
 			}
@@ -79,7 +79,7 @@ func TestReverifyFixFailPassPassIsFlaky(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "flaky" {
 		t.Fatalf("verdict = %q, want flaky (note: %s)", r.Verdict, r.Note)
 	}
@@ -104,7 +104,7 @@ func TestReverifyAllFixFailuresDiscard(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "discard" {
 		t.Fatalf("verdict = %q, want discard (note: %s)", r.Verdict, r.Note)
 	}
@@ -128,7 +128,7 @@ func TestReverifyBasePassOnTrial2IsFlaky(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "flaky" {
 		t.Fatalf("verdict = %q, want flaky (note: %s)", r.Verdict, r.Note)
 	}
@@ -151,7 +151,7 @@ func TestReverifyBasePassOnTrial1Discards(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "discard" {
 		t.Fatalf("verdict = %q, want discard (note: %s)", r.Verdict, r.Note)
 	}
@@ -178,7 +178,7 @@ func TestReverifyConnectionErrorAfterPassIsFlaky(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "flaky" {
 		t.Fatalf("verdict = %q, want flaky (note: %s)", r.Verdict, r.Note)
 	}
@@ -203,7 +203,7 @@ func TestReverifyConnectionErrorOnFirstFixFailureNeedsCompose(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	r := reverifyOne(dir)
+	r := reverifyOne(dir, 0)
 	if r.Verdict != "needs-compose" {
 		t.Fatalf("verdict = %q, want needs-compose (note: %s)", r.Verdict, r.Note)
 	}
@@ -229,7 +229,7 @@ func TestReverifyFlakyCountedSeparately(t *testing.T) {
 		}, &calls),
 		codeOnly: unexpectedCodeOnly(t),
 	})
-	if err := runReverify([]string{root}, 1, nil); err != nil {
+	if err := runReverify([]string{root}, 1, nil, 0); err != nil {
 		t.Fatalf("runReverify: %v", err)
 	}
 	mf, err := loadManifest(root)
