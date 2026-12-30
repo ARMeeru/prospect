@@ -26,24 +26,9 @@ The current example suite is [labstack/echo](https://github.com/labstack/echo) a
 
 All 47 build from a pinned base image. For 18 tasks the only description is a commit title. In a [review of the instructions and hidden tests](docs/datasheets/labstack-echo.md#instructions-and-hidden-tests), two AI models classified 24 tasks as described, 17 as underspecified and 6 as borderline. In each of those 23 underspecified or borderline tasks, at least one fix that followed the instruction failed a hidden test. The 24 described tasks are in 12 clusters and were sorted by reading only.
 
-### First survey, August 2026
+Tasks connected by shared test files count as one cluster in the analysis. Sharing a file doesn't mean two tests check the same behaviour, and separate files don't guarantee independent observations.
 
-These numbers come from an earlier version of prospect. They cover 292 instances from 7 repositories (294 emitted), mined in a single pass on 2026-08-28. Echo is the only suite rebuilt since then.
-
-| repository | post-cutoff candidates | compile-probe survivors | verified instances |
-|---|---|---|---|
-| a private Go backend | 102 | 40 | 18 (closed-book) |
-| [spiffe/spire](https://github.com/spiffe/spire) | 60 | 19 | 8 |
-| [gin-gonic/gin](https://github.com/gin-gonic/gin) | 21 | 14 | 8 |
-| [go-chi/chi](https://github.com/go-chi/chi) | 13 | 9 | 8 |
-| [labstack/echo](https://github.com/labstack/echo) | 40 | 18 | 16 |
-| [gofiber/fiber](https://github.com/gofiber/fiber) | 488 | 322 | 203 |
-| [jackc/pgx](https://github.com/jackc/pgx) | 94 | 58 | 31 |
-| **total** | | | **292** |
-
-Tasks connected by shared test files count as one cluster in the analysis. Fiber's 203 instances formed about 24 clusters. Sharing a file doesn't mean two tests check the same behaviour, and separate files don't guarantee independent observations.
-
-Every instance above passed the host check, which looks at the exit code of `go test`. Container re-verification also looks for a `--- FAIL` line from a graded test on the old code. In this survey, container re-verification covered Echo (16 of 16), pgx (30 of 31, one discarded) and a 24-instance sample of Fiber. The [datasheets](docs/datasheets) have the details.
+Echo is the only suite with current numbers. The [Fiber](docs/datasheets/gofiber-fiber.md) and [pgx](docs/datasheets/jackc-pgx.md) datasheets are from August 2026 and haven't been checked since ([#5](https://github.com/ARMeeru/prospect/issues/5)).
 
 ## What you need
 
@@ -135,7 +120,7 @@ Record the prospect and Harbor versions, suite, model settings and trial count w
 
 ## What it measures (and doesn't)
 
-Most instructions describe a change using the fix commit's own words. When a pull request links a usable issue and you run the `issues` stage, the agent gets the issue text instead. That can require diagnosing a symptom. The August survey had 12 such tasks out of 294 emitted, and the current Echo suite has 11 out of 47.
+Most instructions describe a change using the fix commit's own words. When a pull request links a usable issue and you run the `issues` stage, the agent gets the issue text instead. That can require diagnosing a symptom. The Echo suite has 11 such tasks out of 47.
 
 The compile probe filters out changes whose new tests need an API the old code lacks. The remaining tasks measure whether an agent can satisfy the selected tests on that snapshot. Inspect both the instructions and the tests before using scores to choose a model.
 
@@ -154,7 +139,7 @@ The graded tests come from the fix commit, and they can pass without part of the
 - A task's test script reports its own result. A suite's author can make any task come out `container-verified`, so rely on that verdict only for suites you built yourself.
 - Instances sharing reference tests are clustered by `prospect dedup`; treat clusters, not raw counts, as units of evidence.
 - Service containers are parsed from the repo's GitHub Actions workflows. Tests that need services declared only in docker-compose (a mailpit instance, say) may stay unverified.
-- The failure witness is a `--- FAIL` line in every trial for each test that fails before the fix and passes after it. It doesn't show why a test failed. If a panic stops the run before a test prints its line, reverify runs that test alone and takes the line from that run, provided the test also passes alone with the fix. A line from a solo run doesn't show that the test would have failed in the full run. Reverify puts the non-Go files the fix adds (fixtures, templates, static assets) in place before the base run and discards the task if the base then passes, so a missing file can't pass for the bug, but a base that fails for some other reason still does ([#4](https://github.com/ARMeeru/prospect/issues/4)). A task whose graded tests only pass with those support files present is discarded too: the files ship only with the solution, so a correct code fix can't pass it ([#29](https://github.com/ARMeeru/prospect/issues/29)). A review of the Echo suite on 2026-12-12 found one such task: the test fixtures went only into the reference solution, so a correct code fix still fails, and the old code failed because the fixtures were missing ([#3](https://github.com/ARMeeru/prospect/issues/3)). The other six suites haven't been re-checked yet, so the 292 may include tasks like it ([#5](https://github.com/ARMeeru/prospect/issues/5)).
+- The failure witness is a `--- FAIL` line in every trial for each test that fails before the fix and passes after it. It doesn't show why a test failed. If a panic stops the run before a test prints its line, reverify runs that test alone and takes the line from that run, provided the test also passes alone with the fix. A line from a solo run doesn't show that the test would have failed in the full run. Reverify puts the non-Go files the fix adds (fixtures, templates, static assets) in place before the base run and discards the task if the base then passes, so a missing file can't pass for the bug, but a base that fails for some other reason still does ([#4](https://github.com/ARMeeru/prospect/issues/4)). A task whose graded tests only pass with those support files present is discarded too: the files ship only with the solution, so a correct code fix can't pass it ([#29](https://github.com/ARMeeru/prospect/issues/29)). A review of the Echo suite on 2026-12-12 found one such task: the test fixtures went only into the reference solution, so a correct code fix still fails, and the old code failed because the fixtures were missing ([#3](https://github.com/ARMeeru/prospect/issues/3)).
 - The undiagnosed failure from our own runs (one concurrency-heavy fix passed on the host and failed in the container on both alpine and debian) is documented rather than hidden. Verification is strict; when in doubt it throws instances out.
 
 ## License

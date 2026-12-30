@@ -2,6 +2,8 @@
 
 Mined task instances for coding-agent evaluation, generated from the public fix history of [gofiber/fiber](https://github.com/gofiber/fiber) by [prospect](https://github.com/ARMeeru/prospect).
 
+These numbers are from 2026-08-28 and haven't been checked since. Bugs fixed since then may have let in tasks that can't be solved ([#3](https://github.com/ARMeeru/prospect/issues/3)) or that were verified on a failure unrelated to the fix ([#4](https://github.com/ARMeeru/prospect/issues/4)), so don't rely on the counts. There is no plan to rebuild this suite.
+
 ## Provenance
 
 | | |
