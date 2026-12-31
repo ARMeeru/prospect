@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,23 +21,24 @@ func TestCleanCommitBodyEcho(t *testing.T) {
 	cases := map[string]string{
 		"echo-pr2599.txt": "stay within the served root.",
 		"echo-pr2629.txt": "updated to the field-prefixed form.",
-		"echo-pr3023.txt": "routing benchmarks used to measure both this and the companion router PR.",
-		"echo-pr2994.txt": `Replace the "set if empty" guard with always-append.`,
+		"echo-pr3023.txt": "surfaces as 400, matching prior behavior.",
+		"echo-pr2994.txt": "* Set up upstream per test",
+		"echo-pr3133.txt": "next to an inline verb route.",
 	}
 	for file, last := range cases {
 		raw, err := os.ReadFile(filepath.Join("testdata", "instructions", file))
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := cleanCommitBody(string(raw), instructionBodyLimit)
+		got := cleanCommitBody(string(raw))
 		if m := leftoverRe.FindString(got); m != "" {
 			t.Errorf("%s: cleaned body still has %q:\n%s", file, m, got)
 		}
-		if !strings.HasSuffix(strings.TrimSuffix(got, " …"), last) {
+		if !strings.HasSuffix(got, last) {
 			t.Errorf("%s: cleaned body doesn't end with %q:\n%s", file, last, got)
 		}
-		if len(got) > instructionBodyLimit+len(" …") || strings.Contains(got, "\n\n\n") {
-			t.Errorf("%s: cleaned body is %d bytes or keeps blank-line runs:\n%q", file, len(got), got)
+		if strings.Contains(got, "\n\n\n") {
+			t.Errorf("%s: cleaned body keeps blank-line runs:\n%q", file, got)
 		}
 	}
 }
@@ -49,36 +52,36 @@ func TestCleanCommitBody(t *testing.T) {
 		"Fix it.\r\nMore detail.\r\n\r\nCo-authored-by: B <b@x>\r\n":                       "Fix it.\nMore detail.",
 	}
 	for in, want := range cases {
-		if got := cleanCommitBody(in, instructionBodyLimit); got != want {
+		if got := cleanCommitBody(in); got != want {
 			t.Errorf("cleanCommitBody(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
 
-// emit cut bodies at byte 1200, which split pr2994 at "(RFC 9…" and can
-// split a multi-byte character.
-func TestCleanCommitBodyCut(t *testing.T) {
+// A cut at a fixed byte once split pr2994 at "(RFC 9…" and could split a
+// multi-byte character.
+func TestCutText(t *testing.T) {
 	long := strings.Repeat("First sentence here. ", 40) + "\n\n" + strings.Repeat("x", 400)
-	if got, want := cleanCommitBody(long, 600), strings.TrimSpace(strings.Repeat("First sentence here. ", 28))+" …"; got != want {
-		t.Errorf("cleanCommitBody cut at %q, want a sentence end", got[len(got)-30:])
+	if got, want := cutText(long, 600), strings.TrimSpace(strings.Repeat("First sentence here. ", 28))+" …"; got != want {
+		t.Errorf("cutText cut at %q, want a sentence end", got[len(got)-30:])
 	}
 	// The only sentence end sits below half the limit, so the cut falls back
 	// to the last space.
 	early := "Fix it. " + strings.Repeat("wordy ", 30)
-	if got, want := cleanCommitBody(early, 100), "Fix it. "+strings.TrimSpace(strings.Repeat("wordy ", 15))+" …"; got != want {
-		t.Errorf("cleanCommitBody = %q, want %q", got, want)
+	if got, want := cutText(early, 100), "Fix it. "+strings.TrimSpace(strings.Repeat("wordy ", 15))+" …"; got != want {
+		t.Errorf("cutText = %q, want %q", got, want)
 	}
 	for limit := 1; limit < 40; limit++ {
-		got := cleanCommitBody(strings.Repeat("界", 500), limit)
+		got := cutText(strings.Repeat("界", 500), limit)
 		if !utf8.ValidString(got) || len(strings.TrimSuffix(got, " …")) > limit {
-			t.Fatalf("cleanCommitBody(limit %d) = %q, want valid UTF-8 within the limit", limit, got)
+			t.Fatalf("cutText(limit %d) = %q, want valid UTF-8 within the limit", limit, got)
 		}
 	}
 }
 
 // A cut inside a code block would leave it open, and the text after the body
 // would read as code.
-func TestCleanCommitBodyCutInCode(t *testing.T) {
+func TestCutTextInCode(t *testing.T) {
 	cases := map[string]struct {
 		body  string
 		limit int
@@ -99,8 +102,8 @@ func TestCleanCommitBodyCutInCode(t *testing.T) {
 		"backticks in a line":   {"```aaaa``` bbbb cccc dddd", 17, "```aaaa``` bbbb …"},
 	}
 	for name, c := range cases {
-		if got := cleanCommitBody(c.body, c.limit); got != c.want {
-			t.Errorf("%s: cleanCommitBody(%q, %d) = %q, want %q", name, c.body, c.limit, got, c.want)
+		if got := cutText(c.body, c.limit); got != c.want {
+			t.Errorf("%s: cutText(%q, %d) = %q, want %q", name, c.body, c.limit, got, c.want)
 		}
 	}
 }
@@ -201,4 +204,116 @@ func TestInstructionsHaveNoControlCharacters(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("issue", mustRead(t, filepath.Join(dir, "instruction.md")), "The greeting should include")
+}
+
+// echoBody returns an Echo commit body from testdata/instructions.
+func echoBody(t *testing.T, name string) string {
+	t.Helper()
+	return mustRead(t, filepath.Join("testdata", "instructions", name))
+}
+
+// metaCut reads instruction_cut from a task's meta.json. The key is absent when
+// nothing was cut.
+func metaCut(t *testing.T, dir string) bool {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(mustRead(t, filepath.Join(dir, "meta.json"))), &m); err != nil {
+		t.Fatal(err)
+	}
+	cut, found := m["instruction_cut"]
+	if found && cut != true {
+		t.Errorf("instruction_cut = %v, want true or no key", cut)
+	}
+	return found
+}
+
+// TestBuildKeepsLongMessages builds a suite from fixes with the two Echo
+// messages that lost graded behaviour at 1200 bytes (#100), one at the limit
+// and one a byte over it.
+func TestBuildKeepsLongMessages(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go build/test subprocesses")
+	}
+	atLimit := strings.Repeat("123456789\n", 799) + "1234567890"
+	fixes := []struct {
+		body string
+		cut  bool
+		want []string
+	}{
+		{echoBody(t, "echo-pr3133.txt"), false, []string{`Registering an inline verb route under a param gave the param node a
+static child, so a sibling route ending in that param (` + "`/files/:path`" + `)
+stopped matching values across slashes. When the inline verb child is
+the node's only child, a param value without a split now takes the rest
+of the path, as a leaf param does.`}},
+		{echoBody(t, "echo-pr2994.txt"), false, []string{
+			"allows combining them by joining values with commas).",
+			"- no incoming X-Forwarded-For → only c.RealIP()\n",
+			"- single-line single-entry → preserved + c.RealIP() at the tail\n",
+			"comma-separated → preserved + c.RealIP() at the tail\n",
+			"- multi-line headers (multiple X-Forwarded-For occurrences) → joined with , + c.RealIP() at the tail\n",
+		}},
+		{atLimit, false, []string{atLimit}},
+		{atLimit + "1", true, []string{" …\n"}},
+	}
+	r := newTestRepo(t, "long")
+	r.write("go.mod", "module example.com/fixturedata\n\ngo 1.24\n")
+	r.commit("2026-02-01T10:00:00 +0000", "chore: init module")
+	for i, f := range fixes {
+		r.write(fmt.Sprintf("p%d/p.go", i), "package p\n\nfunc N() int { return 0 }\n")
+		r.commit(fmt.Sprintf("2026-02-%02dT10:00:00 +0000", 2*i+2), "chore: add package")
+		r.write(fmt.Sprintf("p%d/p.go", i), "package p\n\nfunc N() int { return 1 }\n")
+		r.write(fmt.Sprintf("p%d/p_test.go", i), "package p\n\nimport \"testing\"\n\nfunc TestN(t *testing.T) {\n\tif N() != 1 {\n\t\tt.Fatal(N())\n\t}\n}\n")
+		r.commit(fmt.Sprintf("2026-02-%02dT10:00:00 +0000", 2*i+3), fmt.Sprintf("fix: number (#%d)\n\n%s", 101+i, f.body))
+	}
+	out := filepath.Join(t.TempDir(), "suite")
+	var err error
+	printed := captureStdout(t, func() {
+		err = runBuild(buildConfig{Repo: r.root, Out: out, Jobs: 1, AllowHostExec: true, Skip: map[string]bool{"reverify": true}, Env: map[string]string{}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, report, _ := strings.Cut(printed, "== dedup")
+	for i, f := range fixes {
+		name := fmt.Sprintf("fix-pr%d-fix-number-%d", 101+i, 101+i)
+		instr := mustRead(t, filepath.Join(out, name, "instruction.md"))
+		for _, want := range f.want {
+			if !strings.Contains(instr, want) {
+				t.Errorf("%s: instruction.md lost %q", name, want)
+			}
+		}
+		if got := metaCut(t, filepath.Join(out, name)); got != f.cut {
+			t.Errorf("%s: instruction_cut = %v, want %v", name, got, f.cut)
+		}
+		if got := strings.Contains(report, "cut at 8000 bytes") && strings.Contains(report, name); got != f.cut {
+			t.Errorf("%s: named as cut by build = %v, want %v:\n%s", name, got, f.cut, report)
+		}
+	}
+}
+
+// deleak used to drop every body line that starts like the text prospect puts
+// around the body, not only prospect's own lines.
+func TestDeleakKeepsLinesThatLookLikeTheFrame(t *testing.T) {
+	const body = "Repository: the interface keeps its name.\n\nImplement the change in two steps.\n\nYour work will be validated by the server, so send it once.\n\nThe result should be two."
+	for name, footer := range map[string]string{
+		"from mine":   "Implement the change described above, following the repository's existing patterns. Your work will be validated by hidden verification tests.\n",
+		"from deleak": "Your work will be validated by hidden verification tests. Do not add tests.\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, fix := deleakRepo(t)
+			root := t.TempDir()
+			dir := writeRVTask(t, root, "a", &Meta{Schema: metaSchema, PR: 7, Base: testSHA, Fix: fix})
+			path := filepath.Join(dir, "instruction.md")
+			mustWrite(t, path, "# fix: sum\n\nRepository: `victim` (checked out at a fixed commit in `/app`)\n\n"+body+"\n\n"+footer)
+			want := "# fix: sum\n\nRepository: `victim` (checked out at a fixed commit in `/app`)\n\n" + body + "\n\nYour work will be validated by hidden verification tests. Do not add tests.\n"
+			for run := 1; run <= 2; run++ {
+				if err := runDeleak(root, r.root, "victim"); err != nil {
+					t.Fatal(err)
+				}
+				if got := mustRead(t, path); got != want {
+					t.Errorf("run %d: instruction = %q, want %q", run, got, want)
+				}
+			}
+		})
+	}
 }

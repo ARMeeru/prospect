@@ -34,9 +34,8 @@ func emitTask(outRoot, repo, repoName, repoURL string, cand candidate, finalEnv 
 	}
 
 	// instruction.md — what the agent sees. No mention of hidden tests or fix.
-	body := cleanCommitBody(commitBody(repo, cand.FixSHA), instructionBodyLimit)
-	instr := fmt.Sprintf("# %s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nImplement the change described above, following the repository's existing patterns. Your work will be validated by hidden verification tests.\n",
-		cand.Subject, repoName, body)
+	body, cut := cutBody(cleanCommitBody(commitBody(repo, cand.FixSHA)))
+	instr := instructionText("# "+cand.Subject, repoName, body, minedFooter)
 	if err := os.WriteFile(filepath.Join(dir, "instruction.md"), []byte(stripControl(instr)), 0o644); err != nil {
 		return "", err
 	}
@@ -162,6 +161,8 @@ cd /app && go build ./... || true
 		BasePassing:  cand.BasePassing,
 		VerifierLint: cand.VerifierLint,
 		StagesRun:    []string{"mine"},
+
+		InstructionCut: cut,
 	}
 	if err := saveMeta(dir, m); err != nil {
 		return "", err
@@ -349,8 +350,42 @@ func writeBlobFromCommit(repo, sha, path, dest string) error {
 	return os.WriteFile(dest, out, 0o644)
 }
 
-// instructionBodyLimit is the most bytes of commit body an instruction keeps.
-const instructionBodyLimit = 1200
+// instructionBodyLimit is the most bytes of a commit message or issue that an
+// instruction keeps: a pasted log shouldn't become the instruction.
+const instructionBodyLimit = 8000
+
+// The last line of an instruction, as mine writes it and as deleak and issues
+// leave it.
+const (
+	minedFooter = "Implement the change described above, following the repository's existing patterns. Your work will be validated by hidden verification tests."
+	finalFooter = "Your work will be validated by hidden verification tests. Do not add tests."
+)
+
+// instructionText puts prospect's own lines around body. heading is the first
+// line, "# " and the title.
+func instructionText(heading, repoName, body, footer string) string {
+	return fmt.Sprintf("%s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\n%s\n", heading, repoName, body, footer)
+}
+
+// splitInstruction undoes instructionText. Only the line right after the heading
+// and the last line can be prospect's own, so a body line that starts the same
+// way stays. ok is false when the text has no heading.
+func splitInstruction(text string) (heading, body string, ok bool) {
+	heading, body, ok = strings.Cut(text, "\n\n")
+	if !ok {
+		return "", "", false
+	}
+	body = strings.TrimSpace(body)
+	if strings.HasPrefix(body, "Repository: `") {
+		_, body, _ = strings.Cut(body, "\n")
+		body = strings.TrimSpace(body)
+	}
+	last := strings.LastIndex(body, "\n") + 1
+	if strings.HasPrefix(body[last:], "Implement the change described above") || strings.HasPrefix(body[last:], "Your work will be validated by hidden verification tests.") {
+		body = strings.TrimSpace(body[:last])
+	}
+	return heading, body, true
+}
 
 // trailerRe matches git trailer lines. Squash merges keep each squashed
 // commit's trailers, so they appear mid-body as well as at the end.
@@ -370,23 +405,27 @@ var htmlCommentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
 var blankRunRe = regexp.MustCompile(`\n[ \t]*(?:\n[ \t]*)+\n`)
 
 // cleanCommitBody turns a fix commit body into instruction text: trailers,
-// squash separators and template placeholders are removed, and a body
-// longer than limit bytes is cut by cutBody.
-func cleanCommitBody(body string, limit int) string {
+// squash separators and template placeholders are removed.
+func cleanCommitBody(body string) string {
 	s := strings.ReplaceAll(body, "\r\n", "\n")
 	s = htmlCommentRe.ReplaceAllString(s, "")
 	s = trailerRe.ReplaceAllString(s, "")
 	s = separatorRe.ReplaceAllString(s, "")
 	s = placeholderRe.ReplaceAllString(s, "")
 	s = blankRunRe.ReplaceAllString(s, "\n\n")
-	return cutBody(strings.TrimSpace(s), limit)
+	return strings.TrimSpace(s)
 }
 
-// cutBody cuts s, if longer than limit bytes, at the last sentence end, or
+// cutBody shortens s to instructionBodyLimit and reports whether it had to.
+func cutBody(s string) (string, bool) {
+	return cutText(s, instructionBodyLimit), len(s) > instructionBodyLimit
+}
+
+// cutText cuts s, if longer than limit bytes, at the last sentence end, or
 // failing that the last line break or space, that keeps at least half of it,
 // never inside a character. It marks the cut with an ellipsis and closes a code
 // block left open, so that text after s isn't read as code.
-func cutBody(s string, limit int) string {
+func cutText(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}

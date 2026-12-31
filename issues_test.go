@@ -528,3 +528,40 @@ func TestIssuesWithoutDeleakKeepText(t *testing.T) {
 		t.Errorf("instruction = %q, leak flag = %v, err = %v; want the whole issue text and no flag", text, m.LeakFlag, err)
 	}
 }
+
+// The cut flag describes the text the instruction has now.
+func TestIssuesRecordCutText(t *testing.T) {
+	short, long := "The greeting should include the name of the person.", strings.Repeat("123456789\n", 800)+"1"
+	for name, c := range map[string]struct {
+		before bool
+		body   string
+		want   bool
+	}{
+		"long issue":                     {false, long, true},
+		"short issue, cut message":       {true, short, false},
+		"no usable issue, cut message":   {true, "", true},
+		"no usable issue, whole message": {false, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			apiGH(t, map[string]any{
+				"pulls/7":   map[string]any{"body": "Fixes #12"},
+				"issues/12": map[string]any{"title": "Long", "body": c.body},
+			})
+			root := t.TempDir()
+			dir := issueFixture(t, root, "a", "team/project")
+			if c.before {
+				path := filepath.Join(dir, "meta.json")
+				mustWrite(t, path, strings.Replace(mustRead(t, path), "{", "{\n  \"instruction_cut\": true,", 1))
+			}
+			// The second run finds the same text and must not change the flag.
+			for run := 1; run <= 2; run++ {
+				if err := runIssues(root, "team/project"); err != nil {
+					t.Fatal(err)
+				}
+				if got := metaCut(t, dir); got != c.want {
+					t.Errorf("run %d: instruction_cut = %v, want %v", run, got, c.want)
+				}
+			}
+		})
+	}
+}

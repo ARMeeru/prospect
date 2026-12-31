@@ -16,7 +16,9 @@ import (
 
 // deleak post-processes emitted task dirs per the Phase-1 review:
 //   - strip test-authoring directives from instructions (they collide with
-//     overlaid reference tests — the sqlmock redeclaration failure)
+//     overlaid reference tests — the sqlmock redeclaration failure). Text
+//     that only describes a test stays (#54): it often says what the graded
+//     tests check, like the four cases listed in Echo's pr2994
 //   - extract symbols changed by the fix; if the instruction mentions one,
 //     flag it for hand classification (the flag NOMINATES, it does not
 //     classify — mechanism language vs behavior language is a human call
@@ -249,22 +251,8 @@ func runDeleak(root, repo, repoName string) error {
 		instrPath := filepath.Join(dir, "instruction.md")
 		instr, _ := os.ReadFile(instrPath)
 		instrText := string(instr)
-		if i := strings.Index(instrText, "\n\n"); i >= 0 {
-			head := instrText[:i+1] // "# subject\n"
-			rest := instrText[i+1:]
-			// body sits between the Repository line and the boilerplate line
-			lines := strings.Split(rest, "\n")
-			var bodyLines []string
-			for _, l := range lines {
-				if strings.HasPrefix(l, "Repository:") || strings.HasPrefix(l, "Implement the change") ||
-					strings.HasPrefix(l, "Your work will be validated") {
-					continue
-				}
-				bodyLines = append(bodyLines, l)
-			}
-			body := stripDirectives(strings.TrimSpace(strings.Join(bodyLines, "\n")))
-			newInstr := fmt.Sprintf("%s\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nYour work will be validated by hidden verification tests. Do not add tests.\n",
-				head, repoName, body)
+		if heading, body, ok := splitInstruction(instrText); ok {
+			newInstr := instructionText(heading, repoName, stripDirectives(body), finalFooter)
 			if err := os.WriteFile(instrPath, []byte(newInstr), 0o644); err != nil {
 				return err
 			}
