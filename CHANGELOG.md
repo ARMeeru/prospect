@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.3.0](https://github.com/ARMeeru/prospect/compare/v0.2.3...v0.3.0) - 2026-12-31
+
+### Features and improvements
+- feat(reverify): flag hunks of the fix that the graded tests don't notice by @suvvvv in https://github.com/ARMeeru/prospect/pull/102
+### Bug fixes
+- fix: keep long commit messages whole in the instruction by @ARMeeru in https://github.com/ARMeeru/prospect/pull/108
+### Documentation
+- docs: drop the August 2026 survey numbers by @ARMeeru in https://github.com/ARMeeru/prospect/pull/107
+### Maintenance
+- ci: give the container tests 15 minutes by @ARMeeru in https://github.com/ARMeeru/prospect/pull/103
+
 ## [v0.2.3](https://github.com/ARMeeru/prospect/compare/v0.2.2...v0.2.3) - 2026-12-24
 
 ### Security
