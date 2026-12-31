@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // buildStages is the fixed pipeline order.
@@ -143,8 +144,41 @@ func runBuild(cfg buildConfig) error {
 			return err
 		}
 	}
+	cut, err := cutInstructions(out)
+	if err != nil {
+		return err
+	}
+	if len(cut) > 0 {
+		fmt.Printf("text cut at %d bytes, so the instruction may lack something the tests check:\n  %s\n", instructionBodyLimit, strings.Join(cut, "\n  "))
+	}
 	fmt.Printf("build complete → %s\n", out)
 	return nil
+}
+
+// cutInstructions returns the names of the tasks in root whose commit message
+// or issue text was cut.
+func cutInstructions(root string) ([]string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		m, err := loadMeta(filepath.Join(root, e.Name()))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if m.InstructionCut {
+			names = append(names, printable(e.Name()))
+		}
+	}
+	return names, nil
 }
 
 // ghAuthOK reports whether the gh CLI is present and authenticated.

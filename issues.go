@@ -61,10 +61,6 @@ func isPRSource(source, repo string, pr int) bool {
 	return host == "github.com" && strings.EqualFold(got, fmt.Sprintf("/%s/pull/%d", repo, pr))
 }
 
-// issueBodyLimit is the most bytes of issue text an instruction keeps: a pasted
-// log shouldn't become the instruction.
-const issueBodyLimit = 8000
-
 type issueInfo struct{ title, body string }
 
 func fetchIssue(slug string, num int) (issueInfo, error) {
@@ -231,8 +227,8 @@ func runIssues(root, repo string) error {
 					if deleaked {
 						text = stripDirectives(text)
 					}
-					newInstr = fmt.Sprintf("# %s\n\nRepository: `%s` (checked out at a fixed commit in `/app`)\n\n%s\n\nYour work will be validated by hidden verification tests. Do not add tests.\n",
-						iss.title, repoDisplayName(root), cutBody(text, issueBodyLimit))
+					text, meta.InstructionCut = cutBody(text)
+					newInstr = instructionText("# "+iss.title, repoDisplayName(root), text, finalFooter)
 					cls = "bug-report"
 					fmt.Printf("bug-report   | %s (issue #%d)\n", printable(filepath.Base(dir)), num)
 					break

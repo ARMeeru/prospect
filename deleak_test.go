@@ -55,20 +55,22 @@ func TestStripDirectivesEcho(t *testing.T) {
 	// In #2599, "add" in the title and "test" in the next paragraph
 	// are not a directive. Keep the email address and both paragraphs.
 	raw := read("echo-pr2599.txt")
-	for _, body := range []string{raw, cleanCommitBody(raw, instructionBodyLimit)} {
+	for _, body := range []string{raw, cleanCommitBody(raw)} {
 		if got := stripDirectives(body); got != body {
 			t.Errorf("pr2599: changed unrelated text:\n%s", got)
 		}
 	}
 
-	// The final sentence in #3023 runs past perf_bench_test.go and
-	// httptest.NewRequest to the end of the benchmark paragraph.
-	body := cleanCommitBody(read("echo-pr3023.txt"), instructionBodyLimit)
-	before, _, found := strings.Cut(body, "Also add a general ServeHTTP/JSON benchmark suite")
-	if !found {
-		t.Fatal("pr3023: missing benchmark directive")
+	// The directive in #3023 runs past perf_bench_test.go and httptest.NewRequest
+	// to the end of the benchmark paragraph. What follows describes tests and
+	// stays (#54).
+	body := cleanCommitBody(read("echo-pr3023.txt"))
+	before, rest, found := strings.Cut(body, "Also add a general ServeHTTP/JSON benchmark suite")
+	_, after, ended := strings.Cut(rest, "companion router PR.\n\n")
+	if !found || !ended || !strings.Contains(after, "- RejectsTrailingData: documents that json.Unmarshal rejects") {
+		t.Fatal("pr3023: missing benchmark directive or the text after it")
 	}
-	if got, want := stripDirectives(body), before+"…"; got != want {
+	if got, want := stripDirectives(body), before+after; got != want {
 		t.Errorf("pr3023: got %q, want %q", got, want)
 	}
 }

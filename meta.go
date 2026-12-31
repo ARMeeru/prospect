@@ -34,6 +34,7 @@ type Meta struct {
 	OriginVisibility  string   `json:"origin_visibility,omitempty"`
 	FailureWitness    string   `json:"failure_witness,omitempty"`
 	InstructionClass  string   `json:"instruction_class,omitempty"`
+	InstructionCut    bool     `json:"instruction_cut,omitempty"` // the text was longer than instructionBodyLimit
 	LeakFlag          bool     `json:"leak_flag"`
 	LeakSymbols       []string `json:"leak_symbols,omitempty"`
 	LeakVerbs         []string `json:"leak_verbs,omitempty"`
